@@ -119,6 +119,7 @@ public final class QuestCheck {
         ok &= checkRivalBanned();
         ok &= checkTableRivalSets();
         ok &= checkRename();
+        ok &= checkNewName();
         ok &= checkKept();
         ok &= checkUpgradeLevels();
         System.out.println();
@@ -3733,6 +3734,40 @@ public final class QuestCheck {
             }
         }
         return ok;
+    }
+
+    /**
+     * El nombre de una Quest NUEVA (26-12-2026): con el de otra, empezarla
+     * borraba la que habia, sin avisar. Cambiar solo mayusculas es el mismo
+     * nombre: en Windows, el mismo fichero.
+     */
+    private static boolean checkNewName() {
+        System.out.println("  --- El nombre de una Quest nueva ---");
+        final String name = "neo-questcheck-Nombre";
+        NeoQuest.delete(name);
+        try {
+            final List<Deck> starters = NeoQuest.starterDecks(NeoQuest.Modalidad.ESTANDAR);
+            NeoQuest.start(name, NeoQuest.Modalidad.ESTANDAR, NeoQuest.Dificultad.NORMAL,
+                    starters.isEmpty() ? null : starters.get(0));
+            final String same = NeoQuest.nameProblem(name, null);
+            final String otherCase = NeoQuest.nameProblem(" " + name.toLowerCase(Locale.ROOT) + " ", null);
+            final String bad = NeoQuest.nameProblem("mal/nombre", null);
+            final String empty = NeoQuest.nameProblem(null, null);
+            final boolean refused = "questPick.rename.taken".equals(same) && "questPick.rename.taken".equals(otherCase)
+                    && "questPick.rename.invalid".equals(bad) && "questPick.rename.empty".equals(empty);
+            System.out.printf(Locale.ROOT, "  [%s] el de otra: %s | en minusculas: %s | con /: %s | vacio: %s%n",
+                    refused ? "OK " : "MAL", same, otherCase, bad, empty);
+
+            final String itself = NeoQuest.nameProblem(name, name);
+            final String itselfOtherCase = NeoQuest.nameProblem(name.toLowerCase(Locale.ROOT), name);
+            final String free = NeoQuest.nameProblem(name + " 2", null);
+            final boolean allowed = itself == null && itselfOtherCase == null && free == null;
+            System.out.printf(Locale.ROOT, "  [%s] el suyo al renombrarla: %s | con otras mayusculas: %s | uno libre: %s%n",
+                    allowed ? "OK " : "MAL", itself, itselfOtherCase, free);
+            return refused && allowed;
+        } finally {
+            NeoQuest.delete(name);
+        }
     }
 
     /**

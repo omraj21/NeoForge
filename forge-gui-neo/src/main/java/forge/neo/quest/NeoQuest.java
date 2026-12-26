@@ -675,12 +675,44 @@ public final class NeoQuest {
     private static final java.util.regex.Pattern BAD_NAME = java.util.regex.Pattern.compile("[\\\\/:*?\"<>|]");
 
     /**
+     * Por que una Quest no se puede llamar asi, o null si se puede.
+     *
+     * <p>No vale el de otra que ya exista, sin mirar mayusculas: en Windows "Mi
+     * campanya" y "mi campanya" son el MISMO fichero, y la segunda se comeria a
+     * la primera. Quien cree una tiene que preguntarlo ANTES de {@link #start},
+     * que pisa la que haya: empezar una con el nombre de otra la borraba entera
+     * y sin avisar (26-12-2026).
+     *
+     * @param except la que se esta renombrando, que puede quedarse como esta;
+     *               null si es una nueva
+     * @return la clave del texto que lo dice ({@code questPick.rename.empty},
+     *         {@code .invalid}, {@code .taken}), o null
+     */
+    public static String nameProblem(final String requested, final String except) {
+        final String name = requested == null ? "" : requested.trim();
+        if (name.isEmpty()) {
+            return "questPick.rename.empty";
+        }
+        if (BAD_NAME.matcher(name).find() || name.endsWith(".") || name.length() > 80) {
+            return "questPick.rename.invalid";
+        }
+        if (name.equals(except)) {
+            return null;
+        }
+        for (final String other : saves()) {
+            if (!other.equals(except) && other.equalsIgnoreCase(name)) {
+                return "questPick.rename.taken";
+            }
+        }
+        return null;
+    }
+
+    /**
      * Cambia el nombre de una Quest (Discord, 23-10-2026: <i>"The ability to
      * rename a campaign"</i>).
      *
-     * <p>No deja ponerle el de otra que ya exista, sin mirar mayusculas: en
-     * Windows "Mi campanya" y "mi campanya" son el MISMO fichero, y la segunda
-     * se comeria a la primera. Lo de Forge lo mueve {@code QuestData.rename}
+     * <p>Los nombres que no valen los dice {@link #nameProblem}, igual que al
+     * crear una. Lo de Forge lo mueve {@code QuestData.rename}
      * (el .dat y el .dat.bak, y guarda con el nombre nuevo); lo nuestro se
      * mueve aqui ({@link #SIDE_FILES}: el Coliseo, el sobre del dia, lo ultimo
      * conseguido, la vida baja y la Copa), y la marca de "la Quest en curso". Si era la
@@ -692,20 +724,13 @@ public final class NeoQuest {
      *         {@code .failed})
      */
     public static String rename(final String oldName, final String requested) {
-        final String name = requested == null ? "" : requested.trim();
-        if (name.isEmpty()) {
-            return "questPick.rename.empty";
+        final String problem = nameProblem(requested, oldName);
+        if (problem != null) {
+            return problem;
         }
-        if (BAD_NAME.matcher(name).find() || name.endsWith(".") || name.length() > 80) {
-            return "questPick.rename.invalid";
-        }
+        final String name = requested.trim();
         if (name.equals(oldName)) {
             return null;
-        }
-        for (final String other : saves()) {
-            if (!other.equals(oldName) && other.equalsIgnoreCase(name)) {
-                return "questPick.rename.taken";
-            }
         }
         final forge.gamemodes.quest.data.QuestData data = peek(oldName);
         if (data == null) {
