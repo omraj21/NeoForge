@@ -29,7 +29,8 @@ import javafx.scene.layout.VBox;
  * fichero sin abrir la partida ({@link NeoQuest#saveInfos()}).
  *
  * <p>Y cada una lleva su papelera. Borrar una aventura <b>no tiene vuelta
- * atras</b>, asi que se pregunta antes, con el nombre delante.
+ * atras</b>, asi que se pregunta antes, con el nombre delante. La que no se
+ * puede leer ofrece ademas volver a la copia de Forge, si la hay.
  */
 public class QuestPickScreen extends BorderPane {
 
@@ -165,7 +166,68 @@ public class QuestPickScreen extends BorderPane {
         }
         bin.addEventHandler(javafx.scene.input.MouseEvent.MOUSE_CLICKED,
                 javafx.event.Event::consume);
+
+        // No se lee, pero Forge dejo una copia que si: se ofrece con su fecha.
+        // Volver a ella lo decide el jugador (26-12-2026).
+        final java.io.File copy = save.isReadable() ? null : NeoQuest.backupOf(save.getName());
+        if (copy != null) {
+            final Label offer = new Label(offerText(copy));
+            offer.getStyleClass().add("home-subtitle");
+            offer.setWrapText(true);
+            detail.setWrapText(true);
+            text.getChildren().add(offer);
+
+            final Button recover = new Button(NeoText.get("questPick.recover"));
+            recover.getStyleClass().add("btn-primary");
+            recover.setMinWidth(Region.USE_PREF_SIZE);
+            recover.setOnAction(e -> offerBackup(save.getName()));
+            // Sin Seguir ni Renombrar, que irian apagados: con los cuatro, en
+            // aleman el nombre salia cortado y el texto en cinco lineas.
+            row.getChildren().setAll(text, recover, bin);
+        }
         return row;
+    }
+
+    private static String offerText(final java.io.File copy) {
+        return NeoText.get("questPick.recover.detail", ReplaysScreen.when(copy.lastModified()));
+    }
+
+    /**
+     * Una partida que no se ha podido abrir: si hay copia, pregunta si se vuelve a
+     * ella, y si no, lo dice.
+     */
+    public void offerBackup(final String name) {
+        final java.io.File copy = NeoQuest.backupOf(name);
+        if (copy == null) {
+            tell(name, NeoText.get("questPick.broken"));
+            return;
+        }
+        final ConfirmDialog ask = new ConfirmDialog(name,
+                NeoText.get("questPick.broken") + "\n" + offerText(copy),
+                List.of(NeoText.get("questPick.recover"), NeoText.get("common.cancel")), 0,
+                choice -> {
+                    overlay.hide();
+                    if (choice != null && choice == 0) {
+                        final boolean done = NeoQuest.restoreBackup(name);
+                        refresh();
+                        if (!done) {
+                            tell(name, NeoText.get("questPick.recover.failed"));
+                        }
+                    }
+                });
+        show(ask);
+    }
+
+    private void tell(final String name, final String message) {
+        show(new ConfirmDialog(name, message, List.of(NeoText.get("common.accept")), 0,
+                choice -> overlay.hide()));
+    }
+
+    /** Con el foco en su primer boton: sin raton habria que recorrer antes toda la lista. */
+    private void show(final ConfirmDialog dialog) {
+        overlay.setOnBackgroundClick(overlay::hide);
+        overlay.show(dialog);
+        javafx.application.Platform.runLater(() -> dialog.option(0).requestFocus());
     }
 
     /**

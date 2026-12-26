@@ -67,6 +67,10 @@ final class NeoAppQuest {
                         // Un save ilegible no puede dejar la pantalla muerta:
                         // se vuelve a la lista, donde esta su papelera.
                         showQuestPick();
+                        // Y con la copia de Forge, si la hay: se pregunta.
+                        if (app.scene.getRoot() instanceof forge.neo.ui.QuestPickScreen list) {
+                            list.offerBackup(name);
+                        }
                     }
                 },
                 this::showQuestSetup,
