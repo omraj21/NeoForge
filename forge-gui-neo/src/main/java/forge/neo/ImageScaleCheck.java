@@ -109,6 +109,9 @@ public final class ImageScaleCheck {
         //     con los de antes de reserva, y el WebP guardado en JPEG.
         //     18-12-2026. Ver forge.neo.card.ScryfallVersions y WebpImages.
         scryfallWebp();
+        // 12. La cache de cartas no pierde la imagen que se sigue viendo.
+        //     26-12-2026. Ver forge.neo.card.CardImages.newCache.
+        cacheKeepsShown();
 
         System.out.println();
         System.out.printf(Locale.ROOT, "  %d bien, %d mal%n", passed, failed);
@@ -548,6 +551,51 @@ public final class ImageScaleCheck {
                 deleteTree(root);
             }
         }
+    }
+
+    /**
+     * La imagen que alguien sigue ensenyando (aqui, la variable) no se pierde
+     * aunque la cache la suelte. La que ya no ensenya nadie, si.
+     */
+    private static void cacheKeepsShown() {
+        // Una de 100x100, y no cabe otra.
+        final com.google.common.cache.Cache<String, javafx.scene.image.Image> cache =
+                forge.neo.card.CardImages.newCache(1);
+        final javafx.scene.image.Image shown = new javafx.scene.image.WritableImage(100, 100);
+        final javafx.scene.image.Image other = new javafx.scene.image.WritableImage(100, 100);
+        cache.put("vista", shown);
+        cache.put("otra", other);
+        final boolean dropped = cache.asMap().keySet().equals(java.util.Set.of("otra"));
+        check(dropped && cache.getIfPresent("vista") == shown
+                        && cache.asMap().keySet().equals(java.util.Set.of("vista")),
+                "la que aun se ve, si se habia soltado, es la misma al pedirla y vuelve a contar (quedan "
+                        + cache.asMap().keySet() + ")");
+        final javafx.scene.image.Image better = new javafx.scene.image.WritableImage(100, 100);
+        cache.put("vista", better);
+        cache.put("otra", other);
+        final boolean changed = cache.getIfPresent("vista") == better;
+        cache.put("otra", other);
+        cache.invalidate("vista");
+        final boolean removed = cache.getIfPresent("vista") == null;
+        cache.put("vista", shown);
+        cache.put("otra", other);
+        cache.invalidateAll();
+        check(changed && removed && cache.getIfPresent("vista") == null,
+                "pero cambiada, quitada o vaciada la cache, la de antes no vuelve (" + changed + ", " + removed + ")");
+        final java.lang.ref.WeakReference<javafx.scene.image.Image> unseen = putUnseen(cache);
+        cache.put("otra", other);
+        for (int i = 0; i < 20 && unseen.get() != null; i++) {
+            System.gc();
+        }
+        check(unseen.get() == null, "y la que ya no ensenya nadie se suelta de verdad");
+    }
+
+    /** En su metodo, para que aqui no quede ninguna variable que la sujete. */
+    private static java.lang.ref.WeakReference<javafx.scene.image.Image> putUnseen(
+            final com.google.common.cache.Cache<String, javafx.scene.image.Image> cache) {
+        final javafx.scene.image.Image image = new javafx.scene.image.WritableImage(100, 100);
+        cache.put("nadie", image);
+        return new java.lang.ref.WeakReference<>(image);
     }
 
     /** Si el color se parece (JPEG y WebP pierden un poco). */

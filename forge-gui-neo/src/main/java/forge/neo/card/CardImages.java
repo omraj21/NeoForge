@@ -72,7 +72,8 @@ public final class CardImages {
      * referencia, asi que la carta se sigue viendo; lo unico que se suelta es
      * NUESTRA copia. Y volver a necesitarla es barato porque {@link #load}
      * mira el disco antes que la red: se vuelve a leer el fichero, no se
-     * vuelve a descargar. Por eso esto no puede provocar ni parpadeos ni
+     * vuelve a descargar. Y mientras alguien la siga pintando, ni eso (ver
+     * {@link #newCache}). Por eso esto no puede provocar ni parpadeos ni
      * enfriamientos de Scryfall.
      *
      * <p>Ademas de contarlas, {@code softValues()}: si aun asi faltara
@@ -80,11 +81,59 @@ public final class CardImages {
      * antes que tirar la aplicacion. El techo es la regla, esto es la red.
      */
     private static final com.google.common.cache.Cache<String, Image> CACHE =
-            com.google.common.cache.CacheBuilder.newBuilder()
-                    .maximumSize(MAX_CACHED)
-                    .expireAfterAccess(15, java.util.concurrent.TimeUnit.MINUTES)
-                    .softValues()
-                    .build();
+            newCache(MAX_CACHED);
+
+    /**
+     * Una cache de {@code maxImages} como mucho.
+     *
+     * <p><b>La que alguien sigue ensenyando no se pierde</b>: aunque se suelte o
+     * caduque, se recuerda con una referencia debil, y al pedirla otra vez es la
+     * misma y vuelve a contar. Sin esto, la lista del mazo, que pide su arte en
+     * cada repintado, se quedaba sin el mientras se volvia a leer (26-12-2026).
+     */
+    public static com.google.common.cache.Cache<String, Image> newCache(final int maxImages) {
+        final com.google.common.cache.Cache<String, Image> limited = com.google.common.cache.CacheBuilder.newBuilder()
+                .maximumSize(maxImages)
+                .expireAfterAccess(15, java.util.concurrent.TimeUnit.MINUTES)
+                .softValues()
+                .build();
+        final com.google.common.cache.Cache<String, Image> alive =
+                com.google.common.cache.CacheBuilder.newBuilder().weakValues().build();
+        // synchronized: entre mirar en las dos y volver a guardarla no puede
+        // colarse otro hilo con la imagen buena, o se quedaria puesta la vieja.
+        return new com.google.common.cache.ForwardingCache.SimpleForwardingCache<>(limited) {
+            @Override
+            public synchronized Image getIfPresent(final Object key) {
+                final Image kept = super.getIfPresent(key);
+                if (kept != null) {
+                    return kept;
+                }
+                final Image shown = alive.getIfPresent(key);
+                if (shown != null) {
+                    super.put((String) key, shown);
+                }
+                return shown;
+            }
+
+            @Override
+            public synchronized void put(final String key, final Image image) {
+                alive.put(key, image);
+                super.put(key, image);
+            }
+
+            @Override
+            public synchronized void invalidate(final Object key) {
+                alive.invalidate(key);
+                super.invalidate(key);
+            }
+
+            @Override
+            public synchronized void invalidateAll() {
+                alive.invalidateAll();
+                super.invalidateAll();
+            }
+        };
+    }
 
     private static final Set<String> PENDING = ConcurrentHashMap.newKeySet();
 
