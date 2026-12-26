@@ -154,6 +154,11 @@ public final class NeoMain {
             forge.neo.data.BackupCheck.run();
             return;
         }
+        if ("safefilescheck".equals(cmd)) {
+            banner("Guardar sin perder lo que habia (carpetas temporales)");
+            forge.neo.data.SafeFilesCheck.run();
+            return;
+        }
 
         // La Aventura (el Adventure de Forge) en su propio proceso, lanzado desde
         // el menu. Va ANTES del cerrojo de instancia unica: el NeoForge que la
