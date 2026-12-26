@@ -30,7 +30,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
-import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -539,8 +538,6 @@ public final class NeoBackup {
         int kept;
     }
 
-    private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
-
     /** Mira el zip entero y decide. Si algo no cuadra lanza, y no ha cambiado nada. */
     private static Work prepare(final Places places, final File zip, final Mode mode, final Probe probe)
             throws IOException {
@@ -552,11 +549,6 @@ public final class NeoBackup {
             final Map<String, ZipEntry> entries = new LinkedHashMap<>();
             for (final ZipEntry e : z.entries()) {
                 final String name = e.getName();
-                // Un salto de linea partiria el diario. "Icon\r" es de macOS, va en
-                // copias de antes y no se escribe nunca.
-                if (CONTROL.matcher(name).find() && !name.endsWith("/Icon\r")) {
-                    throw new Refused("damaged-backup: " + CONTROL.matcher(name).replaceAll("?"));
-                }
                 if (!e.isDirectory() && destination(places, name) != null) {
                     entries.put(normal(name), e);
                     w.groups.add(groupOf(name));

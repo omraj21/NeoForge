@@ -35,6 +35,9 @@ import java.util.Set;
  * folder ...\decks\x         carpeta nueva: al deshacer se quita si queda vacia
  * end                        sin esta linea esta cortado, y no se toca nada
  * </pre>
+ *
+ * <p>En las rutas, un salto de linea va como {@code %0A} y un {@code %} como
+ * {@code %25}: en Linux y en macOS el nombre de un mazo puede llevar los dos.
  */
 final class ImportJournal {
 
@@ -113,8 +116,7 @@ final class ImportJournal {
     void start(final NeoBackup.Probe probe) throws IOException {
         // Una ruta que no se volviera a leer igual no se podria deshacer.
         final String text = text(STARTED);
-        if (!text.equals(new String(text.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8))
-                || text.split("\n").length != items.size() + 4) {
+        if (!text.equals(new String(text.getBytes(StandardCharsets.UTF_8), StandardCharsets.UTF_8))) {
             throw new IOException("no se puede apuntar la ruta " + root);
         }
         probe.at("start");
@@ -175,7 +177,7 @@ final class ImportJournal {
                 || !lines[1].startsWith(ROOT) || !lines[2].startsWith(ZIP)) {
             throw new IOException("esta cortado");
         }
-        final String before = lines[1].substring(ROOT.length());
+        final String before = unescape(lines[1].substring(ROOT.length()));
         final boolean windows = before.endsWith("\\"); // en los demas, una barra asi es parte del nombre
         zip = lines[2].substring(ZIP.length());
         for (int n = 3; n < end; n++) {
@@ -186,12 +188,13 @@ final class ImportJournal {
                 throw new IOException("linea desconocida: " + lines[n]);
             }
             // La carpeta portable se puede haber movido, o el USB tener hoy otra letra.
-            final boolean ours = item[1].startsWith(before);
+            final String path = unescape(item[1]);
+            final boolean ours = path.startsWith(before);
             if (!ours && !before.equals(folder(root))) {
-                throw new IOException("no se sabe donde esta ahora " + item[1]);
+                throw new IOException("no se sabe donde esta ahora " + path);
             }
-            final String inside = ours ? item[1].substring(before.length()) : null;
-            items.add(new Item(kind, !ours ? new File(item[1])
+            final String inside = ours ? path.substring(before.length()) : null;
+            items.add(new Item(kind, !ours ? new File(path)
                     : new File(root, windows ? inside.replace('\\', '/') : inside)));
         }
         state = lines[0];
@@ -380,11 +383,21 @@ final class ImportJournal {
 
     private String text(final String as) {
         final StringBuilder s = new StringBuilder();
-        s.append(as).append('\n').append(ROOT).append(folder(root)).append('\n').append(ZIP).append(zip).append('\n');
+        s.append(as).append('\n').append(ROOT).append(escape(folder(root))).append('\n');
+        s.append(ZIP).append(zip).append('\n');
         for (final Item i : items) {
-            s.append(i.kind).append(' ').append(i.file.getPath()).append('\n');
+            s.append(i.kind).append(' ').append(escape(i.file.getPath())).append('\n');
         }
         return s.append(END).append('\n').toString();
+    }
+
+    private static String escape(final String path) {
+        return path.replace("%", "%25").replace("\n", "%0A");
+    }
+
+    /** En este orden: al reves, el "%250A" de un "%0A" acabaria en un salto de linea. */
+    private static String unescape(final String path) {
+        return path.replace("%0A", "\n").replace("%25", "%");
     }
 
     private void write(final String as) throws IOException {

@@ -203,6 +203,7 @@ public final class BackupCheck {
             refusals(tmp);
             ownFiles(tmp);
             links(tmp);
+            oddNames(tmp);
             runs(tmp);
             events(tmp);
             seasons(tmp);
@@ -677,10 +678,7 @@ public final class BackupCheck {
 
     private static void refusals(final File tmp) throws IOException {
         final String[] settings = {SETTINGS, SETTINGS + ".bak"};
-        final String manifest = NeoBackup.MANIFEST;
         final File zip = incoming(new File(tmp, "no.zip"));
-        final File lineBreak = zip(new File(tmp, "salto.zip"),
-                "data/decks/Bueno.dck", "x", "data/decks/a\nb.dck", "x", manifest, "format=1\n");
         for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
             for (final String f : new String[] {"decks", "neo/cubes", "adventure", SETTINGS}) {
                 final File root = player(new File(tmp, "apartado-" + mode + f.hashCode()));
@@ -694,7 +692,6 @@ public final class BackupCheck {
             new File(copy, SETTINGS).delete();
             write(copy, SETTINGS + ".bak", "");
             refused(copy, zip, mode, "solo queda la copia de sus ajustes, y no se puede leer");
-            refused(player(new File(tmp, "salto-" + mode)), lineBreak, mode, "el zip trae un nombre con un salto de linea");
             final File full = player(new File(tmp, "sin-copia-" + mode));
             write(full, "neo/backups", "aqui no se puede escribir la copia previa");
             refused(full, zip, mode, "no se puede guardar la copia previa");
@@ -732,7 +729,7 @@ public final class BackupCheck {
         final File root = player(new File(tmp, "propios"));
         write(root, ImportJournal.FILE, "x");
         write(root, "decks/a.dck" + ImportJournal.ASIDE, "x");
-        write(root, "decks/Icon\r", "x");
+        writes(root, "decks/Icon\r", "x");
         final File out = new File(tmp, "propios.zip");
         NeoBackup.export(places(root), out, true, "1", "linux");
         final java.util.Set<String> in = names(out);
@@ -791,6 +788,45 @@ public final class BackupCheck {
                     mode + ": y al importar no se borra nada de alli",
                     mode + ": importar con enlaces: " + r + " " + tree(there) + " " + data(root));
             refused(dead, zip, mode, "un enlace roto no deja hacer la copia previa");
+        }
+    }
+
+    /** Una copia hecha por el juego se importa en el mismo equipo, se llamen como se llamen sus ficheros. */
+    private static void oddNames(final File tmp) throws IOException {
+        // De una lista pegada con un salto de linea o una tabulacion en el nombre salia un
+        // mazo que se llama asi. Windows no los admite: alli se prueba lo demas.
+        final File from = new File(tmp, "nombres");
+        final boolean any = writes(from, "decks/a\nb.dck", "con un salto") && writes(from, "decks/a\tb.dck", "con un tabulador");
+        if (!any) {
+            System.out.println("  [--]   este sistema no admite un salto de linea en un nombre: esos no se prueban");
+        }
+        final String br = any ? "\n" : " ";
+        write(from, "decks/a%0Ab.dck", "como apunta el diario el del salto");
+        write(from, "decks/100%" + br + "25/c.dck", "en una carpeta");
+        write(from, SAVES + "Ana%" + br + "1.dat", "suya");
+        writeProps(from, SETTINGS, "nuevo", "1");
+        final File zip = new File(tmp, "nombres.zip");
+        NeoBackup.export(places(from), zip, true, "1", "linux");
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            final File root = new File(tmp, "nombres-" + mode);
+            final Properties r = importar(root, zip, mode);
+            check(r.getProperty("error") == null && tree(from, "decks").equals(tree(root, "decks")),
+                    mode + ": los mazos con un salto de linea, un tabulador o un % en el nombre vuelven todos",
+                    mode + ": con nombres raros: " + r + " " + tree(root, "decks"));
+        }
+        everyStep(new File(tmp, "datos 100%" + br + "%0A"), " con nombres raros", zip,
+                SAVES + "Ana%" + br + "1.torneo", "de otra que borro");
+
+        final File never = zip(new File(tmp, "imposible.zip"), "data/decks/Bueno.dck", "x", "data/decks/a\0b.dck", "x",
+                NeoBackup.MANIFEST, "format=1\n");
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            final File root = player(new File(tmp, "imposible-" + mode));
+            final Map<String, String> before = data(root);
+            final Properties r = importar(root, never, mode);
+            check(before.equals(data(root)) && r.getProperty("error") != null && r.getProperty("partial") == null
+                            && !NeoBackup.hasPending(root),
+                    mode + ": con un nombre que el sistema no admite falla, y no cambia nada",
+                    mode + ": con un nombre que el sistema no admite: " + r + " " + data(root));
         }
     }
 
@@ -1351,6 +1387,16 @@ public final class BackupCheck {
         f.getParentFile().mkdirs();
         try (Writer w = new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8)) {
             w.write(text);
+        }
+    }
+
+    /** Lo escribe, si el sistema admite ese nombre. */
+    private static boolean writes(final File root, final String rel, final String text) {
+        try {
+            write(root, rel, text);
+            return true;
+        } catch (final IOException e) {
+            return false;
         }
     }
 
