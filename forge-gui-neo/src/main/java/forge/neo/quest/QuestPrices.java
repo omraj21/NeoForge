@@ -33,6 +33,9 @@ public final class QuestPrices {
 
     private static final int TIMEOUT_MS = 15_000;
 
+    /** Cuantas veces se ha elegido (bajarla o quitarla): solo cuenta la ultima. */
+    private static int requests;
+
     private static File file() {
         return new File(ForgeConstants.QUEST_CARD_PRICE_FILE);
     }
@@ -44,11 +47,31 @@ public final class QuestPrices {
     }
 
     /**
+     * Apunta que se quiere la lista y da su numero, para {@link #download(int)}.
+     * Se pide al pulsar, no dentro del hilo: asi le gana cualquier "No" de
+     * despues. Antes, la descarga la volvia a poner al acabar (26-12-2026).
+     */
+    public static synchronized int request() {
+        return ++requests;
+    }
+
+    /** Si no se ha elegido nada despues de {@code request}. */
+    public static synchronized boolean isLatest(final int request) {
+        return request == requests;
+    }
+
+    /** {@link #download(int)}, contando desde ya (lo usa Android). */
+    public static boolean download() {
+        return download(request());
+    }
+
+    /**
      * Baja la lista de precios. Tarda: fuera del hilo de interfaz.
      *
-     * @return true si ha quedado puesta
+     * @return true si ha quedado puesta; false tambien si mientras bajaba se ha
+     *         elegido otra cosa
      */
-    public static boolean download() {
+    public static boolean download(final int request) {
         final File target = file();
         File tmp = null;
         HttpURLConnection c = null;
@@ -57,7 +80,10 @@ public final class QuestPrices {
             if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
                 return false;
             }
-            tmp = new File(target.getPath() + ".part");
+            // Uno por descarga, que puede haber dos a la vez; y si se cierra el
+            // juego a medias, que no se quede ahi.
+            tmp = Files.createTempFile(dir.toPath(), "all-prices", ".part").toFile();
+            tmp.deleteOnExit();
             c = (HttpURLConnection) new URL(ForgeConstants.URL_PRICE_DOWNLOAD).openConnection();
             c.setConnectTimeout(TIMEOUT_MS);
             c.setReadTimeout(TIMEOUT_MS);
@@ -72,9 +98,7 @@ public final class QuestPrices {
                 // Una pagina de error o un fichero vacio no son una lista de precios.
                 return false;
             }
-            Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            forget();
-            return true;
+            return install(tmp, target, request);
         } catch (final IOException | RuntimeException e) {
             System.err.println("[quest] no se han podido bajar los precios: " + e);
             return false;
@@ -88,9 +112,27 @@ public final class QuestPrices {
         }
     }
 
+    /**
+     * Pone la lista bajada, si es lo ultimo que se ha elegido. Con cerrojo: que
+     * no se cuele un "No" entre mirarlo y ponerla.
+     */
+    static synchronized boolean install(final File tmp, final File target, final int request) throws IOException {
+        if (!isLatest(request)) {
+            return false;
+        }
+        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        forget();
+        return true;
+    }
+
     /** Quita la lista: vuelven los precios por rareza. */
     public static void remove() {
-        final File f = file();
+        remove(file());
+    }
+
+    /** Con el fichero aparte para questcheck, que no borre la del jugador. */
+    static synchronized void remove(final File f) {
+        request();
         if (f.isFile() && !f.delete()) {
             System.err.println("[quest] no se ha podido borrar " + f);
         }

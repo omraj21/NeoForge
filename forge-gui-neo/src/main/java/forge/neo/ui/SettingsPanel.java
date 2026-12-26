@@ -1564,9 +1564,13 @@ public class SettingsPanel extends VBox {
                         return;
                     }
                     pricesNote.setText(NeoText.get("settings.questPrices.downloading"));
+                    final int request = forge.neo.quest.QuestPrices.request();
                     final Thread t = new Thread(() -> {
-                        final boolean ok = forge.neo.quest.QuestPrices.download();
+                        final boolean ok = forge.neo.quest.QuestPrices.download(request);
                         javafx.application.Platform.runLater(() -> {
+                            if (!forge.neo.quest.QuestPrices.isLatest(request)) {
+                                return; // la nota y el interruptor ya son de otra pulsacion
+                            }
                             pricesNote.setText(NeoText.get(ok ? "settings.questPrices.on"
                                     : "settings.questPrices.failed"));
                             if (!ok) {
