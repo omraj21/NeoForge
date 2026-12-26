@@ -92,6 +92,7 @@ public final class DeckRulesCheck {
         bracketsMarkFilterAndRivals();
         bracketRulesOfDecember2026();
         comparingTwoDecks();
+        linkSideboardAndCardsThatDoNotFit();
         // La ultima: mete las reliquias de Ascenso en el catalogo del motor y
         // ya no las saca. Ver su javadoc.
         ascentCardsStayOutOfTheCatalogue();
@@ -4189,6 +4190,208 @@ public final class DeckRulesCheck {
                 + d.common() + " fuera=" + d.removedCopies() + " dentro=" + d.addedCopies() + ")",
                 d.common() == 4 && d.removedCopies() == 5 && d.addedCopies() == 3);
         check("comparar: un mazo consigo mismo no tiene cambios", DeckDiff.of(a, a).isSame());
+    }
+
+    /**
+     * <b>Actualizar desde el enlace</b> (26-12-2026). Cada actualizacion sumaba
+     * otra vez el banquillo del enlace (4, 8, 12...), las Atracciones y otra copia
+     * del companero. Sin red: la lista "bajada" es un mazo hecho aqui.
+     */
+    private static void linkSideboardAndCardsThatDoNotFit() {
+        linkImportedAndUpdatedIsTheSameDeck();
+        linkAgainstWhatYouHad();
+    }
+
+    private static final java.util.Map<String, Integer> SIXTY =
+            java.util.Map.of("Savannah Lions", 4, "Plains", 56);
+    private static final java.util.Map<String, Integer> NINETY_NINE =
+            java.util.Map.of("Plains", 50, "Forest", 49);
+    private static final String TROSTANI = "Trostani, Selesnya's Voice";
+    private static final String KAHEERA = "Kaheera, the Orphanguard";
+
+    /** La misma lista da el mismo mazo al importarla y cada vez que se actualiza. */
+    private static void linkImportedAndUpdatedIsTheSameDeck() {
+        Deck link = linked(null, SIXTY, java.util.Map.of("Swords to Plowshares", 4, "Disenchant", 4,
+                "Path to Exile", 4, "Wrath of God", 3));
+        linkLeaves("importar y actualizar, 60 y 15 de banquillo", NeoFormat.VINTAGE, null, link, link);
+        link = linked(null, SIXTY, java.util.Map.of(KAHEERA, 1));
+        linkLeaves("importar y actualizar, solo con companero", NeoFormat.VINTAGE, null, link, link);
+        link = linked(null, SIXTY, java.util.Map.of("Swords to Plowshares", 4, KAHEERA, 1));
+        linkLeaves("importar y actualizar, el companero en un banquillo de verdad", NeoFormat.VINTAGE,
+                null, link, link);
+        link = linked(null, java.util.Map.of("Plains", 58, KAHEERA, 2),
+                java.util.Map.of("Swords to Plowshares", 4, KAHEERA, 2));
+        linkLeaves("importar y actualizar, dos copias del companero fuera y dos dentro", NeoFormat.VINTAGE,
+                null, link, link);
+        link = linked(null, java.util.Map.of("Plains", 57, KAHEERA, 3), java.util.Map.of(KAHEERA, 1));
+        linkLeaves("importar y actualizar, tres dentro y el companero fuera", NeoFormat.VINTAGE,
+                null, link, link);
+        // Con una de cada, la del principal sobra: es el mismo companero.
+        link = linked(TROSTANI, java.util.Map.of("Plains", 50, "Forest", 49, KAHEERA, 1),
+                java.util.Map.of(KAHEERA, 1));
+        linkLeaves("importar y actualizar, Commander con el companero en los dos sitios", NeoFormat.COMMANDER,
+                null, link, linked(TROSTANI, NINETY_NINE, java.util.Map.of(KAHEERA, 1)));
+        // Y en la Aventura, si solo tienes una.
+        final DeckContext adventure = new DeckContext() {
+            @Override public String getLabel() { return "Adventure"; }
+            @Override public forge.deck.DeckFormat deckFormat() { return forge.game.GameType.Constructed.getDeckFormat(); }
+            @Override public forge.util.storage.IStorage<Deck> storage() { return NeoFormat.VINTAGE.storage(); }
+            @Override public int owned(final PaperCard card) { return KAHEERA.equals(card.getName()) ? 1 : 99; }
+        };
+        link = linked(null, java.util.Map.of("Plains", 60, KAHEERA, 1),
+                java.util.Map.of("Swords to Plowshares", 4, KAHEERA, 1));
+        linkLeaves("importar y actualizar, el companero en los dos sitios y solo tienes uno", adventure,
+                null, link, linked(null, java.util.Map.of("Plains", 60),
+                        java.util.Map.of("Swords to Plowshares", 4, KAHEERA, 1)));
+        // Un enlace las trae en el principal; una lista pegada, en su seccion.
+        final Deck apart = linked(TROSTANI, NINETY_NINE, java.util.Map.of("Disenchant", 1));
+        final Deck mixed = linked(TROSTANI, NINETY_NINE, java.util.Map.of("Disenchant", 1));
+        for (final PaperCard c : attractions(0)) {
+            apart.getOrCreate(DeckSection.Attractions).add(c, 1);
+            mixed.getMain().add(c, 1);
+        }
+        linkLeaves("importar y actualizar, Commander con Atracciones de un enlace", NeoFormat.COMMANDER,
+                null, mixed, apart);
+        linkLeaves("importar y actualizar, Commander con Atracciones de una lista pegada", NeoFormat.COMMANDER,
+                null, apart, apart);
+    }
+
+    /** Lo que ya tenias en el banquillo y en los mazos aparte, contra lo que trae el enlace. */
+    private static void linkAgainstWhatYouHad() {
+        final java.util.Map<String, Integer> none = java.util.Map.of();
+        // En otra impresion, que es como suele traerla el enlace.
+        final PaperCard otherKaheera = otherPrinting(KAHEERA);
+        Deck mine = linked(null, SIXTY, java.util.Map.of("Disenchant", 3, "Swords to Plowshares", 1));
+        Deck link = linked(null, SIXTY, none);
+        linkLeaves("si no trae banquillo, el tuyo se queda", NeoFormat.VINTAGE, mine, link, mine);
+        link = linked(null, SIXTY, java.util.Map.of("Swords to Plowshares", 4));
+        linkLeaves("si trae banquillo, sustituye al tuyo", NeoFormat.VINTAGE, mine, link, link);
+        mine = linked(null, SIXTY, java.util.Map.of("Disenchant", 3, KAHEERA, 1));
+        link = linked(null, SIXTY, none);
+        link.getOrCreate(DeckSection.Sideboard).add(otherKaheera, 1);
+        linkLeaves("solo con el companero que ya tenias, ni otra copia ni otro banquillo", NeoFormat.VINTAGE,
+                mine, link, mine);
+
+        final DeckEditor both = DeckEditor.copyOf(NeoFormat.VINTAGE,
+                linked(null, java.util.Map.of("Plains", 59, KAHEERA, 1),
+                        java.util.Map.of("Disenchant", 3, KAHEERA, 1, "Yorion, Sky Nomad", 1)));
+        check("Enlace: con dos companeros en el banquillo manda el del enlace, en tu impresion",
+                both.adoptCompanion(card("Yorion, Sky Nomad")) == null
+                        && card("Yorion, Sky Nomad").equals(both.companion())
+                        && both.adoptCompanion(otherKaheera) == null && card(KAHEERA).equals(both.companion())
+                        && both.getDeck().getMain().countByName(KAHEERA) == 1
+                        && both.getDeck().get(DeckSection.Sideboard).countAll() == 5);
+
+        // Desde la pantalla de inicio se guarda sin verlo: uno que no vale no entra.
+        mine = linked(TROSTANI, NINETY_NINE, java.util.Map.of("Disenchant", 1));
+        link = linked(TROSTANI, NINETY_NINE, java.util.Map.of("Plains", 15));
+        linkLeaves("en Commander 15 de banquillo no caben, y el tuyo se queda", NeoFormat.COMMANDER,
+                mine, link, mine);
+        link = linked(TROSTANI, NINETY_NINE, java.util.Map.of("Counterspell", 1));
+        linkLeaves("con una de otro color en el banquillo, el tuyo se queda", NeoFormat.COMMANDER, mine, link, mine);
+        link = linked(TROSTANI, java.util.Map.of("Plains", 50, "Forest", 49, KAHEERA, 1),
+                java.util.Map.of("Swords to Plowshares", 1, KAHEERA, 1));
+        linkLeaves("en Commander uno que vale sustituye al tuyo", NeoFormat.COMMANDER, mine, link,
+                linked(TROSTANI, NINETY_NINE, java.util.Map.of("Swords to Plowshares", 1, KAHEERA, 1)));
+        link = linked(TROSTANI, java.util.Map.of("Plains", 40), java.util.Map.of("Swords to Plowshares", 1));
+        linkLeaves("si el mazo no vale con ninguno de los dos, el del enlace", NeoFormat.COMMANDER,
+                mine, link, link);
+
+        // Cada mazo aparte por su cuenta: trae Atracciones y no pegatinas.
+        final PaperCard sheet = card("Ancestral Hot Dog Minotaur");
+        mine = linked(TROSTANI, NINETY_NINE, none);
+        mine.getOrCreate(DeckSection.Stickers).add(sheet, 1);
+        link = linked(TROSTANI, NINETY_NINE, none);
+        final Deck expected = linked(TROSTANI, NINETY_NINE, none);
+        expected.getOrCreate(DeckSection.Stickers).add(sheet, 1);
+        for (final PaperCard c : attractions(10)) {
+            mine.getOrCreate(DeckSection.Attractions).add(c, 1);
+        }
+        for (final PaperCard c : attractions(0)) {
+            link.getMain().add(c, 1);
+            expected.getOrCreate(DeckSection.Attractions).add(c, 1);
+        }
+        linkLeaves("sus Atracciones sustituyen a las tuyas, y tus pegatinas se quedan", NeoFormat.COMMANDER,
+                mine, link, expected);
+
+        // En la Quest no hay banquillo libre: el del enlace no entra, y por
+        // traerlo no se pierde tu companero.
+        final DeckContext quest = new DeckContext() {
+            @Override public String getLabel() { return "Quest"; }
+            @Override public forge.deck.DeckFormat deckFormat() { return forge.game.GameType.Quest.getDeckFormat(); }
+            @Override public forge.util.storage.IStorage<Deck> storage() { return NeoFormat.VINTAGE.storage(); }
+            @Override public int owned(final PaperCard card) { return 0; }
+            @Override public boolean allowsMissing() { return true; }
+            @Override public boolean allowsSideboard() { return false; }
+        };
+        mine = linked(null, SIXTY, java.util.Map.of(KAHEERA, 1));
+        link = linked(null, SIXTY, java.util.Map.of("Swords to Plowshares", 4));
+        linkLeaves("en la Quest tu companero se queda", quest, mine, link, mine);
+    }
+
+    /**
+     * Actualiza {@code mine} dos veces desde ese enlace, o lo importa antes si es
+     * null, y mira que cada vez quede justo {@code expected}, carta a carta.
+     */
+    private static void linkLeaves(final String what, final DeckContext where, final Deck mine,
+                                   final Deck link, final Deck expected) {
+        final String want = contents(where, expected);
+        Deck now = mine;
+        String got = want;
+        if (mine == null) {
+            now = DeckImportNew.apply(where, link, link.getName(), "https://example.com/mazo").saved();
+            got = contents(where, now);
+        }
+        int updates = 0;
+        while (got.equals(want) && updates < 2) {
+            now = DeckUpdate.apply(where, now, link).saved();
+            got = contents(where, now);
+            updates++;
+        }
+        check("Enlace: " + what + (got.equals(want) ? "" : " (actualizado " + updates + " veces: " + got + ")"),
+                got.equals(want));
+        if (where.storage().contains(link.getName())) {
+            where.storage().delete(link.getName());
+        }
+    }
+
+    /** Cada impresion de cada seccion con sus copias, y el companero. */
+    private static String contents(final DeckContext where, final Deck d) {
+        if (d == null) {
+            return "sin guardar";
+        }
+        final java.util.Map<String, Integer> out = new java.util.TreeMap<>();
+        for (final java.util.Map.Entry<DeckSection, forge.deck.CardPool> s : d) {
+            for (final java.util.Map.Entry<PaperCard, Integer> e : s.getValue()) {
+                out.put(s.getKey() + " " + e.getKey().getName() + " " + e.getKey().getEdition() + " "
+                        + e.getKey().getCollectorNumber(), e.getValue());
+            }
+        }
+        return out + " companero " + DeckEditor.copyOf(where, d).companion();
+    }
+
+    /** Una lista ya bajada de un enlace. */
+    private static Deck linked(final String commander, final java.util.Map<String, Integer> main,
+                               final java.util.Map<String, Integer> side) {
+        final Deck d = new Deck("__neocheck-banquillo__");
+        if (commander != null) {
+            d.getOrCreate(DeckSection.Commander).add(card(commander));
+        }
+        main.forEach((c, n) -> d.getMain().add(card(c), n));
+        side.forEach((c, n) -> d.getOrCreate(DeckSection.Sideboard).add(card(c), n));
+        return d;
+    }
+
+    private static PaperCard otherPrinting(final String name) {
+        return FModel.getMagicDb().getCommonCards().getAllCards(name).stream()
+                .filter(c -> !c.equals(card(name))).findFirst().orElseThrow();
+    }
+
+    /** Diez Atracciones distintas, las que pide el motor, a partir de esa. */
+    private static List<PaperCard> attractions(final int from) {
+        return FModel.getMagicDb().getVariantCards().getUniqueCards().stream()
+                .filter(c -> DeckEditor.extraSectionOf(c) == DeckSection.Attractions)
+                .skip(from).limit(10).toList();
     }
 
     private static void check(final String what, final boolean ok) {

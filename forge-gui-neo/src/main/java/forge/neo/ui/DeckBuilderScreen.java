@@ -10,7 +10,6 @@ import java.util.function.Predicate;
 
 import forge.card.MagicColor;
 import forge.deck.Deck;
-import forge.deck.DeckSection;
 import forge.game.card.CardView;
 import forge.item.PaperCard;
 import forge.neo.card.CardNode;
@@ -4009,55 +4008,21 @@ public class DeckBuilderScreen extends StackPane {
      * {@code DeckEditor.blockingProblem}.
      */
     private void applyImportedDeck(final Deck deck, final int unknown, final List<String> problems) {
+        final forge.neo.deck.DeckUpdate.Filled in = forge.neo.deck.DeckUpdate.fill(editor, deck,
+                forge.neo.deck.DeckUpdate.bringsSideboard(deck));
+        final int added = in.added();
         final List<String> badCommanders = new ArrayList<>();
-        // El companero puede venir en tres sitios: su propio encabezado
-        // ("Companion", Arena), el banquillo (Moxfield) o - cuando el banquillo
-        // es de una carta - tomado por comandante (DeckImporter). En un mazo sin
-        // zona de mando lo tercero es seguro que era un companero: salia como
-        // "no se pudo hacer comandante" (itch.io, 27-09-2026).
-        final List<PaperCard> companions = DeckImporter.companionsOf(deck, editor.usesCommander());
-        for (final PaperCard c : deck.getCommanders()) {
-            if (companions.contains(c)) {
-                continue;
-            }
-            if (!editor.setCommander(c)) {
-                badCommanders.add(CardText.nameOf(c));
-            }
+        for (final PaperCard c : in.badCommanders()) {
+            badCommanders.add(CardText.nameOf(c));
         }
+        final List<String> badCompanions = new ArrayList<>();
+        in.badCompanions().forEach((c, no) -> badCompanions.add(CardText.nameOf(c) + " - " + oneLine(no)));
         // Se cuenta el resultado, no las llamadas: si la lista trae dos
         // candidatos y no son pareja, el segundo sustituye al primero — decir
         // los dos seria mentir sobre con que se ha quedado el mazo.
         final List<String> newCommanders = new ArrayList<>();
         for (final PaperCard c : editor.commanders()) {
             newCommanders.add(CardText.nameOf(c));
-        }
-
-        int added = 0;
-        for (final Map.Entry<PaperCard, Integer> e : deck.getMain()) {
-            added += editor.addAnyway(e.getKey(), e.getValue());
-        }
-        // Y el banquillo, menos el companero (va por su sitio, aqui abajo).
-        if (deck.has(DeckSection.Sideboard)) {
-            for (final Map.Entry<PaperCard, Integer> e : deck.get(DeckSection.Sideboard)) {
-                if (!companions.contains(e.getKey())) {
-                    added += editor.addSideboardAnyway(e.getKey(), e.getValue());
-                }
-            }
-        }
-        // Despues del principal: setCompanion saca la carta del principal si
-        // estaba, y al reves se colaria dos veces. Se queda el primero que valga.
-        final List<String> badCompanions = new ArrayList<>();
-        boolean companionSet = false;
-        for (final PaperCard c : companions) {
-            if (companionSet) {
-                break;
-            }
-            final String no = editor.setCompanion(c);
-            if (no == null) {
-                companionSet = true;
-            } else {
-                badCompanions.add(CardText.nameOf(c) + " - " + oneLine(no));
-            }
         }
 
         refreshDeck();
@@ -4171,7 +4136,7 @@ public class DeckBuilderScreen extends StackPane {
                     return;
                 }
                 if (replacing) {
-                    editor.clearForUpdate();
+                    editor.clearForUpdate(loaded, forge.neo.deck.DeckUpdate.bringsSideboard(loaded));
                 }
                 applyImportedDeck(loaded, 0, List.of());
                 // De donde salio, para "Actualizar desde el enlace" (DeckSource).
@@ -4196,8 +4161,9 @@ public class DeckBuilderScreen extends StackPane {
      * <b>"Actualizar desde el enlace"</b> (Discord, 30-10-2026: <i>"'Update
      * Deck' button that is a one-click solution for any decks that were
      * uploaded using a Moxfield link"</i>). Vuelve a bajar el mazo del enlace
-     * del que se importo y sustituye el principal y el comandante. Pregunta
-     * antes (principio 6) y no guarda: eso sigue siendo tuyo, con Guardar.
+     * del que se importo y sustituye el principal, el comandante y, si trae uno,
+     * el banquillo. Pregunta antes (principio 6) y no guarda: eso sigue siendo
+     * tuyo, con Guardar.
      */
     private void updateFromSource() {
         final String url = editor.source();

@@ -855,6 +855,8 @@ et}) y no se tocan.
      * Lo mismo que el boton del editor, sin abrirlo: pregunta, baja la lista en
      * otro hilo y la aplica y guarda con {@link forge.neo.deck.DeckUpdate}. Si el
      * mazo no se pudiera guardar asi (cartas ilegales), no toca nada y lo dice.
+     * La pregunta es otra: aqui se guarda al momento, y la del editor promete que
+     * no hasta pulsar Guardar (26-12-2026).
      */
     private void updateFromLink() {
         final Deck deck = selected;
@@ -864,7 +866,7 @@ et}) y no se tocan.
         }
         overlay.setOnBackgroundClick(null);
         overlay.show(new ConfirmDialog(NeoText.get("deck.updateFromUrl.title"),
-                NeoText.get("deck.updateFromUrl.ask", url),
+                NeoText.get("home.updateLink.ask", url),
                 java.util.List.of(NeoText.get("deck.updateFromUrl.yes"), NeoText.get("common.cancel")), 0,
                 choice -> {
                     overlay.hide();

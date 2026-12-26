@@ -2239,11 +2239,27 @@ public final class DeckEditor {
 
     /**
      * Vacia el principal y la zona de mando para volver a traer el mazo de su
-     * enlace ({@link DeckSource}). El banquillo se queda: la importacion por
-     * enlace no lo trae (solo el companero, que se vuelve a poner).
+     * enlace ({@link DeckSource}). El banquillo, solo si el enlace trae uno
+     * ({@link DeckUpdate#bringsSideboard}): lo traen desde la 1.0.55, y dejar
+     * el de antes lo sumaba en cada actualizacion (4, 8, 12...). Si no trae, el
+     * tuyo se queda (26-12-2026). Las Atracciones y los demas mazos aparte, con
+     * la misma regla, cada uno por su cuenta.
+     *
+     * @param loaded           lo que trae el enlace
+     * @param linkHasSideboard si su banquillo sustituye al de este mazo
      */
-    public void clearForUpdate() {
+    public void clearForUpdate(final Deck loaded, final boolean linkHasSideboard) {
         deck.getMain().clear();
+        // Solo donde addSideboardAnyway lo vuelve a llenar: en la Quest ahi no
+        // hay mas que el companero, y se perderia.
+        if (linkHasSideboard && hasSideboard()) {
+            deck.getOrCreate(DeckSection.Sideboard).clear();
+        }
+        for (final DeckSection s : EXTRA_SECTIONS) {
+            if (deck.has(s) && DeckUpdate.bringsExtra(loaded, s)) {
+                deck.get(s).clear();
+            }
+        }
         for (final PaperCard c : new ArrayList<>(commanders())) {
             removeCommander(c);
         }
@@ -2942,6 +2958,14 @@ public final class DeckEditor {
      * @return null si se ha puesto; si no, el motivo, para ensenyarlo
      */
     public String setCompanion(final PaperCard card) {
+        return putCompanion(card, true);
+    }
+
+    /**
+     * @param always si sale una copia del principal aunque quepan todas (el gesto
+     *               de {@link #setCompanion}) o solo cuando otra mas ya no cabe
+     */
+    private String putCompanion(final PaperCard card, final boolean always) {
         if (!usesCompanion() || !isCompanionCard(card)) {
             return forge.neo.NeoText.get("deck.notCompanion",
                     forge.neo.card.CardText.nameOf(card));
@@ -2965,6 +2989,9 @@ public final class DeckEditor {
                 break;
             }
         }
+        if (!always && roomFor(card) > 0) {
+            fromMain = null;
+        }
         if (fromMain != null) {
             deck.getMain().remove(fromMain, 1);
         }
@@ -2983,6 +3010,34 @@ public final class DeckEditor {
         chosenCompanion = card;
         dirty = true;
         return null;
+    }
+
+    /**
+     * El companero que trae una lista o un enlace. Si ya esta en el banquillo se
+     * usa ESA copia: {@link #setCompanion} siempre pone otra, y en un banquillo
+     * de verdad cada actualizacion dejaba una mas (26-12-2026).
+     *
+     * <p>Y la copia del principal sale solo si con la de fuera se pasa del
+     * limite, o de las que tienes: la lista ya dice que va en cada sitio, y
+     * sacarla siempre dejaba en 59 un mazo con tres dentro y una fuera.
+     *
+     * @return null si se ha puesto; si no, el motivo, como {@link #setCompanion}
+     */
+    public String adoptCompanion(final PaperCard card) {
+        if (usesCompanion() && isCompanionCard(card) && deck.has(DeckSection.Sideboard)) {
+            final String key = normalized(card.getName());
+            for (final Map.Entry<PaperCard, Integer> e : deck.get(DeckSection.Sideboard)) {
+                if (normalized(e.getKey().getName()).equals(key)) {
+                    chosenCompanion = e.getKey();
+                    if (overCopies(card) || countOf(card) > ownedCap(card)) {
+                        dropFromMain(card, 1);
+                    }
+                    dirty = true;
+                    return null;
+                }
+            }
+        }
+        return putCompanion(card, false);
     }
 
     /** Quita el companero del mazo (vuelve al catalogo, no al principal). */
