@@ -100,6 +100,7 @@ public final class ImageScaleCheck {
         //    en calidad "Maxima" no bajaba ni una carta suelta, porque el PNG de
         //    Scryfall trae transparencia y se volvia a escribir en JPG.
         savingKeepsTheBytes();
+        savingOverAnImage();
         failedDownloads();
         planesInEveryQuality();
         // 10. La imagen de relleno de Scryfall ("Localized Image Not
@@ -163,8 +164,8 @@ public final class ImageScaleCheck {
             final java.io.File junk = new java.io.File(dir, "SET/Basura.fullborder.jpg");
             final boolean savedJunk = forge.neo.card.ImageSave.save(
                     "<html>Too Many Requests</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8), junk);
-            check(!savedJunk && !junk.exists() && !new java.io.File(junk.getPath() + ".tmp").exists(),
-                    "lo que no es una imagen no deja nada (ni el fichero ni el .tmp)");
+            check(!savedJunk && !junk.exists() && junk.getParentFile().list().length == 2,
+                    "lo que no es una imagen no deja nada (ni el fichero ni un temporal)");
         } catch (final java.io.IOException e) {
             check(false, "guardar imagenes sin excepciones: " + e);
         } finally {
@@ -172,6 +173,107 @@ public final class ImageScaleCheck {
                 deleteTree(dir);
             }
         }
+    }
+
+    /**
+     * Guardar encima de una imagen: o entra la nueva entera o se queda la de
+     * antes, y sin temporales. Antes se borraba la vieja primero, y dos
+     * descargas de la misma carta escribian en el mismo .tmp (26-12-2026).
+     */
+    private static void savingOverAnImage() {
+        java.io.File dir = null;
+        try {
+            dir = java.nio.file.Files.createTempDirectory("neo-imgswap-").toFile();
+            final java.io.File folder = dir;
+            final java.io.File image = new java.io.File(folder, "Carta.fullborder.jpg");
+            final byte[] old = png(artwork(240, 336, 1));
+            final byte[] fresh = png(artwork(240, 336, 2));
+            forge.neo.card.ImageSave.save(old, image);
+
+            final boolean cut = saveFails(java.util.Arrays.copyOf(fresh, fresh.length / 2), new java.io.InputStream() {
+                @Override
+                public int read() throws java.io.IOException {
+                    throw new java.io.IOException("cortada");
+                }
+            }, image);
+            check(cut && holdsOnly(image, old),
+                    "una descarga que se corta a medias deja la imagen de antes, y ningun temporal");
+
+            // La descarga llega entera y lo que falla es ponerla en su sitio:
+            // aqui, porque alguien (un antivirus) se ha llevado el temporal.
+            final boolean stolen = saveFails(fresh, new java.io.InputStream() {
+                @Override
+                public int read() {
+                    for (final java.io.File f : folder.listFiles((d, name) -> name.endsWith(".tmp"))) {
+                        f.delete();
+                    }
+                    return -1;
+                }
+            }, image);
+            check(stolen && holdsOnly(image, old), "y si no se puede poner en su sitio, tambien");
+
+            check(forge.neo.card.ImageSave.save(fresh, image) && holdsOnly(image, fresh),
+                    "una buena la cambia, byte a byte, y tampoco deja temporal");
+
+            // Dos descargas de la misma carta a la vez, y alguien leyendola.
+            final Thread[] savers = new Thread[2];
+            for (int i = 0; i < savers.length; i++) {
+                final byte[] mine = i == 0 ? old : fresh;
+                savers[i] = new Thread(() -> {
+                    for (int n = 0; n < 400; n++) {
+                        saveFails(mine, java.io.InputStream.nullInputStream(), image);
+                    }
+                });
+                savers[i].start();
+            }
+            int looks = 0;
+            int bad = 0;
+            while (savers[0].isAlive() || savers[1].isAlive()) {
+                looks++;
+                try {
+                    final byte[] now = java.nio.file.Files.readAllBytes(image.toPath());
+                    bad += java.util.Arrays.equals(now, old) || java.util.Arrays.equals(now, fresh) ? 0 : 1;
+                } catch (final java.nio.file.NoSuchFileException e) {
+                    bad++;
+                } catch (final java.nio.file.FileSystemException e) {
+                    // Windows no deja abrirla justo mientras se cambia: esta
+                    // ocupada, no perdida.
+                    continue;
+                }
+            }
+            check(looks > 0 && bad == 0 && folder.list().length == 1,
+                    "con dos descargas a la vez siempre hay una imagen entera, y ningun temporal (" + bad + " de "
+                            + looks + " veces no la habia; quedan " + folder.list().length + " ficheros)");
+        } catch (final java.io.IOException e) {
+            check(false, "guardar encima sin excepciones: " + e);
+        } finally {
+            if (dir != null) {
+                deleteTree(dir);
+            }
+        }
+    }
+
+    /** Si falla guardar una descarga que da {@code bytes} y termina con {@code end}. */
+    private static boolean saveFails(final byte[] bytes, final java.io.InputStream end, final java.io.File image) {
+        try {
+            forge.neo.card.ImageSave.replace(
+                    new java.io.SequenceInputStream(new java.io.ByteArrayInputStream(bytes), end), image);
+            return false;
+        } catch (final java.io.IOException e) {
+            return true;
+        }
+    }
+
+    private static byte[] png(final java.awt.image.BufferedImage image) throws java.io.IOException {
+        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        javax.imageio.ImageIO.write(image, "png", out);
+        return out.toByteArray();
+    }
+
+    /** Si {@code image} es exactamente {@code bytes} y en su carpeta no hay nada mas. */
+    private static boolean holdsOnly(final java.io.File image, final byte[] bytes) throws java.io.IOException {
+        return image.isFile() && image.getParentFile().list().length == 1
+                && java.util.Arrays.equals(bytes, java.nio.file.Files.readAllBytes(image.toPath()));
     }
 
     /**
