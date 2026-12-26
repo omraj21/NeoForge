@@ -4175,6 +4175,37 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      */
     volatile TableBinder abandonedBinder;
 
+    /**
+     * Si esa mesa se dejo a la fuerza. Lo mira quien lanzo la partida cuando esta
+     * vuelve, y entonces no toca nada mas: lo que hubiera que apuntar se apunto
+     * al dejarla, y el jugador ya esta en otra pantalla, o en otra partida.
+     */
+    boolean leftBehind(final TableBinder left) {
+        if (!left.isAbandoned()) {
+            return false;
+        }
+        if (abandonedBinder == left) {
+            abandonedBinder = null;
+        }
+        return true;
+    }
+
+    /**
+     * La partida ha reventado en su hilo y ya no hay mesa donde decirlo: se
+     * vuelve a la pantalla de la que salio, y el aviso va encima. Sin el, volver
+     * de golpe parecia una derrota.
+     */
+    void showGameBroke(final Runnable back) {
+        back.run();
+        final javafx.scene.layout.StackPane layer = new javafx.scene.layout.StackPane(
+                new forge.neo.ui.ConfirmDialog(
+                        NeoText.get("app.engineDead.title"), NeoText.get("app.engineDead.text"),
+                        java.util.List.of(NeoText.get("common.accept")), 0, choice -> back.run()));
+        layer.getStyleClass().add("overlay");
+        scene.setRoot(new javafx.scene.layout.StackPane(scene.getRoot(), layer));
+        applyScale();
+    }
+
     // ---------------------------------------------------------------
     // SettingsPanel.Host
     // ---------------------------------------------------------------

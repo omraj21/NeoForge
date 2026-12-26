@@ -708,14 +708,6 @@ final class NeoAppAscent {
         app.table.setPrompt(NeoText.get("app.preparingDuel"));
         // En disco ANTES de jugar: cerrar el juego a mitad cuenta como perder.
         run.markFighting(node);
-        // Pero si es el MOTOR el que se rompe (eso no lo provoca nadie), el
-        // nodo se puede repetir: el hilo de la partida puede no volver nunca,
-        // asi que se borra aqui, al salir por el aviso.
-        binder.setOnAbandoned(why -> {
-            if (why == TableBinder.Abandon.CRASH) {
-                run.clearFighting();
-            }
-        });
 
         final Thread engine = new Thread(() -> {
             AscentBattle.Outcome outcome = null;
@@ -728,14 +720,17 @@ final class NeoAppAscent {
             } finally {
                 final AscentBattle.Outcome got = outcome;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(binder)) {
+                        return;
+                    }
                     app.binder = null;
                     app.runAtStake = false;
                     // La partida ha vuelto con el juego abierto, como sea.
                     run.clearFighting();
                     if (got == null) {
-                        // La partida ha reventado. NO se da el nodo por
-                        // resuelto ni la run por perdida: se vuelve al mapa
-                        // tal y como estaba. Perder una run por un fallo
+                        // La partida ha reventado, o no ha acabado. NO se da el
+                        // nodo por resuelto ni la run por perdida: se vuelve al
+                        // mapa tal y como estaba. Perder una run por un fallo
                         // nuestro seria lo peor que puede pasar aqui.
                         showMap(run);
                         return;
@@ -763,6 +758,21 @@ final class NeoAppAscent {
             }
         }, "Game-neo-ascent");
         engine.setDaemon(true);
+        // Dejarla A LA FUERZA: el hilo de la partida puede no volver nunca, asi
+        // que se hace todo aqui. Si es el MOTOR el que se rompe (eso no lo
+        // provoca nadie), o no ha llegado a empezar, el nodo se puede repetir.
+        // Salir del combate cuesta la run, conteste el motor o no.
+        binder.setOnAbandoned(why -> {
+            if (why == TableBinder.Abandon.QUIT) {
+                // Despues del menu que pone quien nos llama (abandonMatch).
+                Platform.runLater(() -> gameOver(run, false));
+            } else {
+                run.clearFighting();
+            }
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                engine.interrupt();
+            }
+        });
         engine.start();
     }
 
