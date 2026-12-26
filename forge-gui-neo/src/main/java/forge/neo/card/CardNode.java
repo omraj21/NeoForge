@@ -1261,6 +1261,14 @@ public class CardNode extends StackPane {
     }
 
     public void refresh() {
+        final long since = forge.neo.ui.PaintStats.ON ? forge.neo.ui.PaintStats.refreshStarts() : 0;
+        readCard();
+        if (forge.neo.ui.PaintStats.ON) {
+            forge.neo.ui.PaintStats.refreshEnds(since);
+        }
+    }
+
+    private void readCard() {
         if (card == null) {
             art.setImage(null);
             fallback.setVisible(true);

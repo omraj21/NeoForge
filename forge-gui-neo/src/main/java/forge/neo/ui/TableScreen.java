@@ -1599,6 +1599,7 @@ public class TableScreen extends Pane {
     private List<CardView> selfCards = List.of();
 
     private void repaintFields() {
+        final long since = PaintStats.ON ? PaintStats.repaintStarts() : 0;
         // "everywhere" tiene que traer los permanentes de TODA la mesa, no solo
         // los de los dos lados que se estan pintando: es lo que hace que un
         // aura del rival sobre una criatura tuya se pinte debajo de tu
@@ -1615,6 +1616,9 @@ public class TableScreen extends Pane {
         }
         selfField.setCards(selfCards, everywhere);
         reindex();
+        if (PaintStats.ON) {
+            PaintStats.repaintEnds(since);
+        }
     }
 
     /** Contadores de cementerio y exilio que se ven en la propia mesa. */

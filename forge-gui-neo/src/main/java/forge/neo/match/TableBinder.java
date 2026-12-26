@@ -15,6 +15,7 @@ import forge.game.player.PlayerView;
 import forge.game.spellability.StackItemView;
 import forge.game.zone.ZoneType;
 import forge.neo.ui.CombatOverlay;
+import forge.neo.ui.PaintStats;
 import forge.neo.ui.TableScreen;
 import forge.util.collect.FCollectionView;
 import javafx.application.Platform;
@@ -272,6 +273,9 @@ public class TableBinder {
         if (players.isEmpty()) {
             return;
         }
+        if (PaintStats.ON) {
+            PaintStats.applyStarts();
+        }
 
         // Quien va abajo, y OJO CON ESTO en una partida en red.
         //
@@ -442,6 +446,9 @@ public class TableBinder {
         // elegido al convocar o improvisar), por lo mismo.
         table.reapplySelectable();
         table.reapplyHighlighted();
+        if (PaintStats.ON) {
+            PaintStats.applyEnds();
+        }
     }
 
     /**
