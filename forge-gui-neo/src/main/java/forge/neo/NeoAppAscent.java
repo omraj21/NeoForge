@@ -42,10 +42,10 @@ import javafx.application.Platform;
  *                                    +-- pierdes -->  se acaba la run
  * </pre>
  *
- * <p>Y el nodo <b>se marca resuelto al ganarlo, no al entrar</b>. Es lo que
- * impide la unica forma de hacer trampa que tendria el modo: entrar en un nodo,
- * ver que la partida va mal y cerrar el juego para que al volver el nodo siga
- * ahi pero con otra mano.
+ * <p>Y el nodo <b>se marca resuelto al ganarlo, no al entrar</b>: si el juego
+ * se cierra a mitad de la partida, al volver el nodo sigue ahi y el combate se
+ * repite, aunque salga otra mano. Es a proposito desde el 29-11-2026 (antes
+ * costaba la run, contra las trampas): ver {@link #showAscent}.
  */
 final class NeoAppAscent {
 
@@ -702,7 +702,9 @@ final class NeoAppAscent {
         final TableBinder binder = new TableBinder(app.table);
         app.binder = binder;
         app.table.setPrompt(NeoText.get("app.preparingDuel"));
-        // En disco ANTES de jugar: cerrar el juego a mitad cuenta como perder.
+        // En disco ANTES de jugar: si el juego se cierra a mitad, al volver se
+        // sabe y el combate se repite (29-11-2026, ver showAscent). Salir por
+        // Escape sigue costando la run.
         run.markFighting(node);
         // Pero si es el MOTOR el que se rompe (eso no lo provoca nadie), el
         // nodo se puede repetir: el hilo de la partida puede no volver nunca,

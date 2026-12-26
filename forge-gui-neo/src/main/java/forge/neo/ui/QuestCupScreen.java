@@ -65,7 +65,8 @@ public class QuestCupScreen extends StackPane {
         this.actions = actions;
         getStyleClass().addAll("table-root", "quest");
         setId("quest-cup");
-        // Si el juego se cerro a mitad de una ronda, aqui cuenta como perdida.
+        // Si el juego se cerro a mitad de una ronda, aqui se borra la marca: la
+        // ronda se repite (29-11-2026).
         NeoQuestCup.settleInterrupted();
         build();
         getChildren().addAll(frame, overlay);
