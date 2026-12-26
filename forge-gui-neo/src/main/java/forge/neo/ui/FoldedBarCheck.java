@@ -1,5 +1,6 @@
 package forge.neo.ui;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 
@@ -22,6 +23,8 @@ import javafx.stage.StageStyle;
  * fila mas con dos cosas en el stack y dejaba la barra grande al vaciarse
  * (19-12-2026). Asi que esto monta la mesa DE VERDAD y pasa por lo que pasa en
  * un turno, en varios tamanyos y escalas.
+ *
+ * <p>Y con la misma mesa, que {@link TableScreen#batch} la repinte una sola vez.
  */
 public final class FoldedBarCheck {
 
@@ -57,6 +60,7 @@ public final class FoldedBarCheck {
                 size(stage, 1536, 864, 1.25, 0);
                 size(stage, 1920, 1080, 1, 1.5);
                 size(stage, 1280, 720, 1, 1);
+                batches();
             } catch (final Throwable t) {
                 error[0] = t;
             } finally {
@@ -73,7 +77,8 @@ public final class FoldedBarCheck {
         }
         System.out.printf("%n  %d bien, %d mal%n", passed, failed);
         if (failed > 0) {
-            throw new IllegalStateException(failed + " veces la barra cambia de alto o corta un boton");
+            throw new IllegalStateException(failed
+                    + " fallos: la barra cambia de alto o corta un boton, o la mesa se repinta de mas o de menos");
         }
     }
 
@@ -123,6 +128,53 @@ public final class FoldedBarCheck {
         step(bar, TURN, "OK", "End turn", null, null);
         check(big > after + 1 && same(after, height(table)),
                 where + ": un prompt de doce lineas la agranda (" + Math.round(big) + ") y luego vuelve");
+    }
+
+    /**
+     * En un cambio de la partida llegan los lados de todos los jugadores, y cada
+     * uno repintaba la mesa entera (26-12-2026).
+     */
+    private static void batches() {
+        final TableScreen table = new TableScreen(110, 300);
+        final Runnable self = () -> table.setSelfBattlefield(List.of());
+        final Runnable opponent = () -> table.setOpponentBattlefield(List.of());
+
+        final int[] early = new int[1];
+        final int two = repaints(table, () -> table.batch(() -> {
+            early[0] = repaints(table, self) + repaints(table, opponent);
+        }));
+        check(early[0] == 0 && two == 1, "dos lados en un batch: un repintado, y al acabar (antes " + early[0]
+                + ", en total " + two + ")");
+
+        final int nested = repaints(table, () -> table.batch(() -> {
+            table.batch(self);
+            table.batch(opponent);
+        }));
+        check(nested == 1, "un batch dentro de otro: un repintado (" + nested + ")");
+
+        final boolean[] thrown = new boolean[1];
+        final int broken = repaints(table, () -> {
+            try {
+                table.batch(() -> {
+                    self.run();
+                    opponent.run();
+                    throw new IllegalStateException("a proposito");
+                });
+            } catch (final IllegalStateException e) {
+                thrown[0] = true;
+            }
+        });
+        check(thrown[0] && broken == 1, "un batch que falla a medias: un repintado (" + broken + "), y el fallo sale");
+
+        // El ultimo, para ver tambien que el que ha fallado no se queda abierto.
+        final int alone = repaints(table, self);
+        check(alone == 1, "un lado fuera de un batch: se repinta en el acto (" + alone + ")");
+    }
+
+    private static int repaints(final TableScreen table, final Runnable changes) {
+        final int before = table.fieldRepaints;
+        changes.run();
+        return table.fieldRepaints - before;
     }
 
     private static void step(final ActionBar bar, final String prompt, final String ok, final String cancel,

@@ -1586,19 +1586,61 @@ public class TableScreen extends Pane {
             return;
         }
         oppCards.set(seat, cards == null ? List.of() : cards);
-        repaintFields();
+        fieldsChanged();
     }
 
     public void setSelfBattlefield(final List<CardView> cards) {
         selfCards = cards == null ? List.of() : cards;
-        repaintFields();
+        fieldsChanged();
     }
 
     /** Los permanentes de cada asiento de rival, en el orden de {@link #oppFields}. */
     private final List<List<CardView>> oppCards = new ArrayList<>(List.of(List.of()));
     private List<CardView> selfCards = List.of();
 
+    /** Cuantos {@link #batch} hay abiertos, uno dentro de otro. */
+    private int batchDepth;
+    /** Algun lado ha cambiado y aun no se ha pintado. */
+    private boolean repaintPending;
+    /** Las veces que se han repintado los campos. Solo lo lee FoldedBarCheck. */
+    int fieldRepaints;
+
+    /**
+     * Varios cambios seguidos y <b>un solo repintado</b> de los campos, al acabar.
+     *
+     * <p>Cada lado que cambia los repinta todos, y en cada cambio de la partida
+     * llegan los de todos los jugadores: con cuatro mesas a la vista eran cuatro
+     * repintados, y los tres primeros con lados sin poner al dia (26-12-2026).
+     * Si algo falla a medias se repinta igual, y uno dentro de otro es el mismo.
+     */
+    public void batch(final Runnable changes) {
+        batchDepth++;
+        try {
+            changes.run();
+        } finally {
+            batchDepth--;
+            if (batchDepth == 0 && repaintPending) {
+                repaintFields();
+            }
+        }
+    }
+
+    /**
+     * Ha cambiado lo que hay en un lado: se repinta ya, o al acabar el
+     * {@link #batch} abierto. Quien cambie un lado lo pide por aqui, y no
+     * llamando a {@link #repaintFields}, o {@code batch} no se entera.
+     */
+    private void fieldsChanged() {
+        repaintPending = true;
+        if (batchDepth == 0) {
+            repaintFields();
+        }
+    }
+
     private void repaintFields() {
+        final long since = PaintStats.ON ? PaintStats.repaintStarts() : 0;
+        repaintPending = false;
+        fieldRepaints++;
         // "everywhere" tiene que traer los permanentes de TODA la mesa, no solo
         // los de los dos lados que se estan pintando: es lo que hace que un
         // aura del rival sobre una criatura tuya se pinte debajo de tu
@@ -1615,6 +1657,9 @@ public class TableScreen extends Pane {
         }
         selfField.setCards(selfCards, everywhere);
         reindex();
+        if (PaintStats.ON) {
+            PaintStats.repaintEnds(since);
+        }
     }
 
     /** Contadores de cementerio y exilio que se ven en la propia mesa. */

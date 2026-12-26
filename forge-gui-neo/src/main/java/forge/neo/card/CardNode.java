@@ -1066,8 +1066,36 @@ public class CardNode extends StackPane {
 
     public void setCard(final CardView card) {
         this.card = card;
-        this.shownImageKey = null;
+        if (!showsItsArt()) {
+            this.shownImageKey = null;
+        }
         refresh();
+    }
+
+    /**
+     * Si lo que se ve es ya la imagen que toca, y a su tamanyo.
+     *
+     * <p>La mesa vuelve a poner sus cartas en cada repintado, y olvidar siempre
+     * la imagen las pasaba a todas por la original y de vuelta a la copia nitida
+     * (26-12-2026). Solo se conserva si no ha cambiado nada: ni la clave (otra
+     * impresion, la otra cara, boca abajo), ni la imagen que hay con esa clave
+     * (traducida, recien bajada, tuya), ni el tamanyo de la copia, que la clave
+     * no lo lleva. En la duda, false: se vuelve a pedir como siempre.
+     */
+    private boolean showsItsArt() {
+        if (card == null || shownImageKey == null || fullArt == null) {
+            return false;
+        }
+        final CardStateView st = shownState();
+        if (st == null || !shownImageKey.equals(st.getImageKey()) || CardImages.peek(shownImageKey) != fullArt) {
+            return false;
+        }
+        final Image shown = art.getImage();
+        if (shown == fullArt) {
+            return true;
+        }
+        final int[] px = CardImages.isSharp() ? wantedPixels() : null;
+        return shown != null && px != null && shown.getWidth() == px[0] && shown.getHeight() == px[1];
     }
 
     /** Vuelve a leer el CardView y actualiza lo que haya cambiado. */
@@ -1261,6 +1289,14 @@ public class CardNode extends StackPane {
     }
 
     public void refresh() {
+        final long since = forge.neo.ui.PaintStats.ON ? forge.neo.ui.PaintStats.refreshStarts() : 0;
+        readCard();
+        if (forge.neo.ui.PaintStats.ON) {
+            forge.neo.ui.PaintStats.refreshEnds(since);
+        }
+    }
+
+    private void readCard() {
         if (card == null) {
             art.setImage(null);
             fallback.setVisible(true);
