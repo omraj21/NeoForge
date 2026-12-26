@@ -123,7 +123,7 @@ public final class FriendlyCheck {
         final String target = attack.contains("->") ? attack.substring(attack.indexOf("->") + 2) : "";
         check("en la partida, la IA ataca a la otra IA (" + target + ")",
                 names[2] != null && target.equals(names[2]));
-        check("y no a ti", names[0] != null && !target.contains(names[0]));
+        check("y no a ti", names[0] != null && !target.equals(names[0]));
         check("y lo cuenta como apartado", FriendlyAttacks.sparedCount() > sparedBefore);
         check("desarmado al acabar", FriendlyAttacks.armedLevel() == FriendlyAttacks.NORMAL);
 

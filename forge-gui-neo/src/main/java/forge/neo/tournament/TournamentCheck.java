@@ -150,6 +150,15 @@ public final class TournamentCheck {
             if (est == null) {
                 fail("  FALLO: el cuadro de Estandar no se ha podido montar.");
             } else {
+                // Pierde el primero, en su primer mantenimiento (ver checkWatched).
+                final int[] watched = est.pendingMatches().get(1);
+                final NeoGame.Result seen = watchRigged(est, watched, "Immortal Coil");
+                verdict(seen.completed
+                                && NeoTournament.winnerOf(seen, watched[0], watched[1]) == watched[1],
+                        "  OK - una partida vista en Estandar se cierra sola al acabar, y pasa quien gana",
+                        "  FALLO - una partida vista en Estandar no se cierra al acabar (acabada: "
+                                + (seen.lastGame != null && seen.lastGame.isGameOver())
+                                + ", cerrada: " + seen.completed + ", gana " + seen.winner + ")");
                 for (final int[] pair : est.pendingMatches()) {
                     est.recordRandom(pair[0], pair[1]);
                 }
@@ -331,12 +340,20 @@ public final class TournamentCheck {
     private static int winnerOfTwins(final NeoTournament t, final int[] pair, final String cards) {
         final java.util.List<String> names = NeoLook.aiNames();
         NeoLook.setAiNames(java.util.List.of("Gemelo", "Gemelo"));
+        try {
+            return NeoTournament.winnerOf(watchRigged(t, pair, cards), pair[0], pair[1]);
+        } finally {
+            NeoLook.setAiNames(names);
+        }
+    }
+
+    /** Verla entera, empezando el primero con esas cartas en la mesa. */
+    private static NeoGame.Result watchRigged(final NeoTournament t, final int[] pair, final String cards) {
         NeoGame.setDevRig(cards);
         try {
-            return NeoTournament.winnerOf(watch(t, pair, 120), pair[0], pair[1]);
+            return watch(t, pair, 120);
         } finally {
             NeoGame.setDevRig(null);
-            NeoLook.setAiNames(names);
         }
     }
 

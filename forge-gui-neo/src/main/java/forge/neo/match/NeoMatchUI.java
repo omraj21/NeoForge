@@ -5482,6 +5482,14 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 return;
             }
             respondLater(() -> getGameController().nextGameDecision(NextGameDecision.QUIT));
+        } else if (gv != null && gv.isMatchOver()
+                && gv.getGameType() == forge.game.GameType.Constructed) {
+            // Lo que se mira lo cierra el motor solo, menos en Constructed
+            // (Estandar, Modern, Pauper...): ahi deja la mesa abierta para el
+            // espectador (HostedMatch.startGame). Ni se volvia al cuadro del
+            // torneo ni salia el del final de "Ver a la IA" (26-12-2026). Un
+            // empate no acaba el partido: el motor juega otra.
+            respondLater(() -> getGameController().nextGameDecision(NextGameDecision.QUIT));
         }
     }
 
