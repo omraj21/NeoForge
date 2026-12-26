@@ -37,12 +37,10 @@ echo "== 1. deckcheck con el paquete"
 timeout 900 env JAVA_TOOL_OPTIONS="-Duser.language=es -Duser.country=ES" \
     "${PANTALLA[@]}" "$BIN" deckcheck > "$OUT/deckcheck.log" 2>&1
 tail -15 "$OUT/deckcheck.log"
-# La del tiempo del buscador mide una maquina, no el programa (ver mac/probar.sh).
-TIEMPO='El buscador responde en menos de'
-if grep -q "\[MAL\] $TIEMPO" "$OUT/deckcheck.log"; then
-    echo "::warning::el buscador tarda mas de 150 ms en frio en esta maquina (ver deckcheck.log)"
-fi
-if grep -E '\bFALLO\b|\[MAL\]' "$OUT/deckcheck.log" | grep -vq "$TIEMPO" \
+# Los tiempos miden la maquina, no el programa: el comprobador los saca como
+# [AVISO], y aqui salen como avisos de GitHub sin tumbar el paquete.
+grep -F '[AVISO]' "$OUT/deckcheck.log" | sed 's/^ *\[AVISO\] */::warning::/'
+if grep -Eq '\bFALLO\b|\[MAL\]' "$OUT/deckcheck.log" \
         || ! grep -Eq 'comprobaciones OK|TODO BIEN|OK - ' "$OUT/deckcheck.log"; then
     echo "::error::deckcheck no ha pasado con el paquete de Linux"
     fallos=$((fallos + 1))
