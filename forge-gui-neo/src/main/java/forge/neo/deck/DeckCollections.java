@@ -194,7 +194,8 @@ public final class DeckCollections {
      * <p>Lo que se quita es la carpeta, no lo que hay dentro. Si en "Mis mazos"
      * ya hay uno con el mismo nombre, el que vuelve se trae un " (2)" detras
      * en vez de pisarlo. Devuelve cuantos mazos se han movido, o -1 si algo ha
-     * fallado (y entonces la carpeta se queda donde estaba).
+     * fallado (y entonces la carpeta se queda donde estaba, con el mazo que ha
+     * fallado y los que iban detras).
      */
     public static synchronized int delete(final NeoFormat format, final String name) {
         final IStorage<Deck> from = storage(format, name);
@@ -204,9 +205,7 @@ public final class DeckCollections {
         final IStorage<Deck> to = format.storage();
         int moved = 0;
         for (final Deck d : new ArrayList<>(decks(format, name))) {
-            final Deck copy = new Deck(d, DeckNames.free(to, d.getName()));
-            to.add(copy);
-            if (!to.contains(copy.getName())) {
+            if (!addNew(to, new Deck(d, DeckNames.free(to, d.getName())))) {
                 return -1;
             }
             from.delete(d.getName());
@@ -339,7 +338,12 @@ public final class DeckCollections {
         return DeckNames.free(store, root);
     }
 
-    /** Guarda un mazo nuevo. Si no queda entero en el disco, lo quita y devuelve false. */
+    /**
+     * Guarda un mazo nuevo. Si no queda entero en el disco, lo quita y devuelve
+     * false: solo con un true se puede borrar el de antes. Mover un mazo o borrar
+     * su coleccion se fiaban de {@code contains}, y con el disco lleno lo perdian
+     * (26-12-2026).
+     */
     private static boolean addNew(final IStorage<Deck> store, final Deck deck) {
         if (write(store, deck)) {
             return true;
@@ -443,8 +447,7 @@ public final class DeckCollections {
         if (DeckNames.taken(dst, deck.getName(), null)) {
             return "home.collection.error.taken";
         }
-        dst.add(new Deck(deck, deck.getName()));
-        if (!dst.contains(deck.getName())) {
+        if (!addNew(dst, new Deck(deck, deck.getName()))) {
             return "home.collection.error.move";
         }
         if (src != null && src.contains(deck.getName())) {

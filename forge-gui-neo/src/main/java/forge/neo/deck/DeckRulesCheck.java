@@ -64,6 +64,7 @@ public final class DeckRulesCheck {
         collectionsKeepDecksApart();
         newNamesDoNotOverwriteAnotherDeck();
         failedRenamesKeepTheDeck();
+        failedMovesKeepTheDeck();
         otherFormatsFilterThePool();
         oldSchool();
         generatesADeckForTheCommander();
@@ -1700,6 +1701,60 @@ public final class DeckRulesCheck {
                         && holds(dir, "Control.dck", "Control", "Island", 25)
                         && holds(dir, "Control2.dck", "Control2", "Island", 25));
         check("Escribir: la prueba no deja nada detras", dropTestCollection(format, col));
+    }
+
+    /**
+     * <b>Mover un mazo, o borrar su coleccion, tampoco lo pierde</b> si el nuevo no
+     * se puede escribir: otra vez una CARPETA donde iria el fichero. Al borrar la
+     * coleccion van por orden de nombre, y aqui falla el segundo de tres.
+     */
+    private static void failedMovesKeepTheDeck() {
+        final NeoFormat format = NeoFormat.ESTANDAR;
+        final String col = "__neocheck-mover__";
+        final String col2 = "__neocheck-mover-b__";
+        final String[] names = {"__neocheck-mover-1__", "__neocheck-mover-2__", "__neocheck-mover-3__"};
+        final forge.util.storage.IStorage<Deck> mine = format.storage();
+        final java.io.File mineDir = new java.io.File(mine.getFullPath());
+        final forge.util.storage.IStorage<Deck> store = testCollection(format, col);
+        final java.io.File dir = new java.io.File(store.getFullPath());
+        final java.io.File dir2 = new java.io.File(testCollection(format, col2).getFullPath());
+        final byte[][] whole = new byte[names.length][];
+        for (int i = 0; i < names.length; i++) {
+            if (mine.contains(names[i])) {
+                mine.delete(names[i]);
+            }
+            store.add(smallDeck(names[i], "Island", 21 + i));
+            whole[i] = bytesOf(dir, names[i] + ".dck");
+        }
+
+        check("Mover: si no se puede escribir en la otra coleccion lo dice, y el mazo sigue en la suya",
+                new java.io.File(dir2, names[1] + ".dck").mkdir()
+                        && "home.collection.error.move".equals(
+                                DeckCollections.move(format, store.get(names[1]), col, true, col2))
+                        && store.contains(names[1]) && filesIn(dir).size() == 3
+                        && java.util.Arrays.equals(whole[1], bytesOf(dir, names[1] + ".dck"))
+                        && !DeckCollections.storage(format, col2).contains(names[1]) && filesIn(dir2).isEmpty());
+
+        check("Mover: al borrar la coleccion, el que no se puede escribir se queda en ella, y el siguiente tambien",
+                new java.io.File(mineDir, names[1] + ".dck").mkdir()
+                        && DeckCollections.delete(format, col) == -1
+                        && filesIn(dir).equals(List.of(names[1] + ".dck", names[2] + ".dck"))
+                        && java.util.Arrays.equals(whole[1], bytesOf(dir, names[1] + ".dck"))
+                        && java.util.Arrays.equals(whole[2], bytesOf(dir, names[2] + ".dck"))
+                        && store.contains(names[1]) && store.contains(names[2]) && !mine.contains(names[1]));
+        check("Mover: y el que ya habia vuelto a Mis mazos se queda alli",
+                mine.contains(names[0]) && !store.contains(names[0])
+                        && java.util.Arrays.equals(whole[0], bytesOf(mineDir, names[0] + ".dck")));
+        check("Mover: al borrarla otra vez, ya sin nada en medio, vuelven los otros dos",
+                DeckCollections.delete(format, col) == 2 && !dir.exists()
+                        && java.util.Arrays.equals(whole[1], bytesOf(mineDir, names[1] + ".dck"))
+                        && java.util.Arrays.equals(whole[2], bytesOf(mineDir, names[2] + ".dck")));
+
+        for (final String n : names) {
+            mine.delete(n);
+        }
+        check("Mover: la prueba no deja nada detras", dropTestCollection(format, col2)
+                && filesIn(mineDir).stream().noneMatch(f -> f.startsWith("__neocheck-mover")));
     }
 
     /** Una coleccion vacia: dentro se prueba con nombres corrientes sin tocar los mazos de nadie. */
