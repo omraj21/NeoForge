@@ -123,6 +123,7 @@ public final class QuestCheck {
         ok &= checkPreconTwice();
         ok &= checkKept();
         ok &= checkUpgradeLevels();
+        ok &= checkBackup();
         System.out.println();
         ok &= checkEveryRivalHasAFace();
         System.out.println();
@@ -3541,6 +3542,275 @@ public final class QuestCheck {
         } finally {
             NeoQuest.delete(name);
         }
+    }
+
+    /**
+     * La copia que deja Forge, para una Quest que ya no se puede leer (26-12-2026).
+     * Es lo unico que le queda al jugador: se ofrece solo si ella si se lee, lo roto
+     * no se tira, si no sale bien queda todo como estaba, y borrar una Quest se lleva
+     * todo lo suyo y nada de otra que se llame casi igual.
+     */
+    private static boolean checkBackup() {
+        System.out.println("  --- La copia de una Quest que no se puede leer ---");
+        final String name = "neo-questcheck-respaldo";
+        try {
+            return checkBackup(name);
+        } catch (final java.io.IOException e) {
+            System.out.println("  [MAL] " + e);
+            return false;
+        } finally {
+            NeoQuest.delete(name);
+            // El resto a mano: aunque falle, no puede quedar nada en la carpeta del jugador.
+            for (final String file : questFiles().keySet()) {
+                if (file.startsWith(name)) {
+                    questFile(file).delete();
+                }
+            }
+        }
+    }
+
+    private static boolean checkBackup(final String name) throws java.io.IOException {
+        // Otras Quest con casi el mismo nombre, hasta uno que parece de los apartados.
+        // Lo suyo son bytes cualesquiera: solo importa que nadie los toque.
+        final String date = "20260101-000000-000";
+        final String[] others = {name + " 2", name + ".dat.broken-x", name + ".dat.broken-" + date};
+        for (final String other : others) {
+            for (final String end : new String[] {".dat", ".dat.bak", ".dat.broken-" + date, ".torneo"}) {
+                java.nio.file.Files.write(questFile(other + end).toPath(), new byte[] {1, 2, 3});
+            }
+        }
+        final java.util.Map<String, String> notMine = questFiles();
+        final java.nio.file.Path dat = questFile(name + ".dat").toPath();
+        final java.nio.file.Path bak = questFile(name + ".dat.bak").toPath();
+
+        NeoQuest.start(name, NeoQuest.Modalidad.COMMANDER, NeoQuest.Dificultad.NORMAL,
+                NeoQuest.starterDecks(NeoQuest.Modalidad.COMMANDER).get(0));
+        final forge.gamemodes.quest.QuestController q = NeoQuest.engine();
+        q.getAssets().addCredits(50_000);
+        NeoQuest.save();
+        final long credits = NeoQuest.credits();
+        final byte[] previous = java.nio.file.Files.readAllBytes(dat);
+
+        // Lo del ultimo guardado, que la copia no tiene. Lo de al lado si lo sabe:
+        // queda mas NUEVO que la Quest a la que se vuelve.
+        final Deck deck = new Deck(NeoQuest.currentDeck(), "neo-questcheck-respaldo-mazo");
+        deck.addKeyCard("Sol Ring");
+        q.getMyDecks().add(deck);
+        final forge.gamemodes.quest.bazaar.QuestItemType flesh =
+                forge.gamemodes.quest.bazaar.QuestItemType.POUND_FLESH;
+        q.getAssets().setItemLevel(flesh, 5);
+        QuestUpgradeLevels.remember(flesh);
+        final boolean paid = NeoQuestCup.pay();
+        QuestAcquired.sync();
+        QuestCovers.sync();
+        NeoQuestCup.startPlaying();
+        NeoColosseum.lineup();
+        QuestPurchases.record(NeoQuestShop.editions().get(0), 2);
+        NeoQuestTrophies.noteCup(name, 1);
+        QuestLowLife.set(name, true);
+        QuestRivalSets.set(name, true);
+        final byte[] last = java.nio.file.Files.readAllBytes(dat);
+        final byte[] copy = java.nio.file.Files.readAllBytes(bak);
+        boolean ok = said(paid && NeoQuest.credits() < credits && java.util.Arrays.equals(copy, previous),
+                "la copia es la Quest de antes del ultimo guardado");
+
+        final java.util.Map<String, byte[]> broken = new java.util.LinkedHashMap<>();
+        broken.put("cortada por la mitad", java.util.Arrays.copyOf(last, last.length / 2));
+        broken.put("a ceros", new byte[last.length]);
+        broken.put("vacia", new byte[0]);
+        broken.put("sin sus cartas", without(last, "assets"));
+        for (final java.util.Map.Entry<String, byte[]> e : broken.entrySet()) {
+            java.nio.file.Files.write(dat, e.getValue());
+            java.nio.file.Files.write(bak, e.getValue());
+            final java.util.Map<String, String> before = questFiles();
+            final String opened = opening(name);
+            final boolean offered = NeoQuest.backupOf(name) != null;
+            final boolean restored = NeoQuest.restoreBackup(name);
+            ok &= said("no".equals(opened) && !readable(name) && !offered && !restored && questFiles().equals(before),
+                    e.getKey() + ", y la copia tambien: se abre: " + opened + " | se ofrece la copia: " + offered
+                            + " | se vuelve a ella: " + restored + " | nada cambia: " + questFiles().equals(before));
+            ok &= said(!leftOpen(name), e.getKey() + ": leerla no la deja abierta, que Windows no dejaria reemplazarla");
+            java.nio.file.Files.write(bak, copy);
+            ok &= comesBack(name, e.getKey(), credits);
+        }
+
+        // El fichero se lee, pero el motor revienta a medias al abrirla.
+        java.nio.file.Files.write(dat, without(last, "myDecks"));
+        final String opened = opening(name);
+        ok &= said(readable(name) && "no".equals(opened) && !NeoQuest.isActive(), "sin sus mazos: se lee: "
+                + readable(name) + " | se abre: " + opened + " | queda cargada a medias: " + NeoQuest.isActive());
+        ok &= comesBack(name, "sin sus mazos", credits);
+
+        // Y si es la copia la que no se abre, lo que habia vuelve a su sitio.
+        java.nio.file.Files.write(dat, broken.get("cortada por la mitad"));
+        java.nio.file.Files.write(bak, without(copy, "myDecks"));
+        final java.util.Map<String, String> before = questFiles();
+        final boolean offered = NeoQuest.backupOf(name) != null;
+        final boolean restored = NeoQuest.restoreBackup(name);
+        ok &= said(offered && !restored && questFiles().equals(before) && !NeoQuest.isActive(),
+                "la copia sin sus mazos: se ofrece: " + offered + " | se vuelve a ella: " + restored
+                        + " | nada cambia: " + questFiles().equals(before)
+                        + " | queda cargada a medias: " + NeoQuest.isActive());
+        java.nio.file.Files.write(bak, copy);
+        ok &= comesBack(name, "otra vez con la buena", credits);
+        ok &= sideFilesWork(name, credits);
+
+        // Lo mismo con el sobre del dia abierto despues de la copia.
+        final boolean claimed = NeoDailyPack.claim() != null || !NeoDailyPack.isEnabled();
+        java.nio.file.Files.write(dat, broken.get("cortada por la mitad"));
+        ok &= comesBack(name, "con el sobre del dia ya abierto (" + claimed + ")", credits);
+        ok &= said(claimed && !NeoDailyPack.available(), "y el sobre del dia no se abre dos veces");
+        ok &= sideFilesWork(name, credits);
+
+        // Lo apartado va con ella al cambiarle el nombre, y vuelve con ella.
+        final List<String> mine = asides(questFiles(), name);
+        final String to = "neo-questcheck-respaldo-con-otro-nombre";
+        final String there = NeoQuest.rename(name, to);
+        final java.util.Map<String, String> renamed = questFiles();
+        final boolean whole = renamed.entrySet().containsAll(notMine.entrySet());
+        final boolean along = mine.size() > 1 && asides(renamed, to).equals(mine) && asides(renamed, name).isEmpty();
+        final String back = NeoQuest.rename(to, name);
+        ok &= said(there == null && back == null && along && whole, "al renombrar, lo apartado va con ella: " + along
+                + " | lo de otras no se mueve: " + whole);
+
+        // Borrar una no toca lo de la otra, en los dos sentidos.
+        NeoQuestCup.startPlaying();
+        final java.util.Map<String, String> left = questFiles();
+        left.keySet().removeIf(f -> f.startsWith(others[2] + "."));
+        NeoQuest.delete(others[2]);
+        final boolean other = questFiles().equals(left);
+        NeoQuest.delete(name);
+        notMine.keySet().removeIf(f -> f.startsWith(others[2] + "."));
+        final java.util.Map<String, String> now = questFiles();
+        final java.util.Set<String> stays = new java.util.TreeSet<>(now.keySet());
+        stays.removeAll(notMine.keySet());
+        final boolean intact = now.entrySet().containsAll(notMine.entrySet());
+        ok &= said(other && stays.isEmpty() && intact, "borrar otra de nombre parecido no toca esta: " + other
+                + " | borrar esta no deja nada: " + stays + " | ni toca las otras: " + intact);
+        return ok;
+    }
+
+    /** Vuelve a la copia, y mira la Quest y lo que queda en el disco. */
+    private static boolean comesBack(final String name, final String what, final long credits)
+            throws java.io.IOException {
+        final java.io.File bak = questFile(name + ".dat.bak");
+        // La fecha se le ensenya al jugador: tampoco puede cambiar.
+        bak.setLastModified(1_700_000_000_000L);
+        final java.util.Map<String, String> before = questFiles();
+        final List<String> saves = NeoQuest.saves();
+        final boolean closed = "no".equals(opening(name));
+        final boolean offered = bak.equals(NeoQuest.backupOf(name));
+        final boolean restored = NeoQuest.restoreBackup(name);
+        final java.util.Map<String, String> after = questFiles();
+        final boolean same = name.equals(NeoQuest.name()) && NeoQuest.credits() == credits;
+        final boolean untouched = before.get(bak.getName()).equals(after.get(bak.getName()))
+                && bak.lastModified() == 1_700_000_000_000L;
+        final boolean once = NeoQuest.saves().equals(saves) && readable(name);
+        after.keySet().removeAll(before.keySet());
+        final boolean aside = after.size() == 1 && asides(after, name).contains(before.get(name + ".dat"));
+        return said(closed && offered && restored && same && aside && untouched && once,
+                what + ": no se abre y se ofrece la copia: " + (closed && offered) + " | se vuelve a ella: " + restored
+                        + " | con sus creditos: " + same + " | lo roto queda al lado, igual: " + aside
+                        + " | la copia no se toca: " + untouched + " | sale una vez, y se lee: " + once);
+    }
+
+    /** Lo de al lado, mas nuevo que la Quest: puede perder un detalle, no reventar. */
+    private static boolean sideFilesWork(final String name, final long credits) {
+        try {
+            NeoQuestCup.forgetInMemoryForTest();
+            NeoColosseum.forgetInMemoryForTest();
+            final boolean opens = NeoQuest.load(name);
+            NeoQuestCup.settleInterrupted();
+            final String seen = "torneo " + NeoQuestCup.stage() + " con " + NeoQuestCup.rivalDecks().size()
+                    + " rivales, Coliseo " + NeoColosseum.lineup().size() + ", duelos " + NeoQuest.duels().size()
+                    + ", mejoras " + NeoQuestBazaar.ownedUpgrades().size() + ", copas " + NeoQuestTrophies.cupWins()
+                    + ", compras " + QuestPurchases.count(NeoQuestShop.editions().get(0))
+                    + ", sobre del dia " + NeoDailyPack.available();
+            NeoQuest.save();
+            return said(opens && opening(name).equals("si") && NeoQuest.credits() == credits,
+                    "con lo de al lado mas nuevo se juega y se guarda: " + seen);
+        } catch (final RuntimeException e) {
+            e.printStackTrace(System.out);
+            return said(false, "lo de al lado, mas nuevo que la Quest, revienta: " + e);
+        }
+    }
+
+    private static boolean said(final boolean good, final String what) {
+        System.out.println("  [" + (good ? "OK " : "MAL") + "] " + what);
+        return good;
+    }
+
+    /** Que {@code load} reviente no es lo mismo que decir que no: la pantalla solo entiende lo segundo. */
+    private static String opening(final String name) {
+        try {
+            return NeoQuest.load(name) ? "si" : "no";
+        } catch (final RuntimeException e) {
+            return e.toString();
+        }
+    }
+
+    private static boolean readable(final String name) {
+        return NeoQuest.saveInfos().stream().anyMatch(i -> i.getName().equals(name) && i.isReadable());
+    }
+
+    private static java.io.File questFile(final String file) {
+        return new java.io.File(forge.localinstance.properties.ForgeConstants.QUEST_SAVE_DIR, file);
+    }
+
+    /** Todo lo que hay en la carpeta de las Quest: nombre y contenido. */
+    private static java.util.Map<String, String> questFiles() {
+        final java.util.Map<String, String> out = new java.util.TreeMap<>();
+        for (final java.io.File f : questFile("").listFiles(java.io.File::isFile)) {
+            try {
+                out.put(f.getName(), new String(java.nio.file.Files.readAllBytes(f.toPath()),
+                        java.nio.charset.StandardCharsets.ISO_8859_1));
+            } catch (final java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+        return out;
+    }
+
+    /** Si alguien se ha dejado abierto el fichero de esa Quest. Solo se sabe en Linux; en los demas, que no. */
+    private static boolean leftOpen(final String name) {
+        final java.io.File[] open = new java.io.File("/proc/self/fd").listFiles();
+        for (final java.io.File f : open == null ? new java.io.File[0] : open) {
+            try {
+                if (java.nio.file.Files.readSymbolicLink(f.toPath()).endsWith(name + ".dat")) {
+                    return true;
+                }
+            } catch (final java.io.IOException e) {
+                continue; // cerrado mientras se miraba
+            }
+        }
+        return false;
+    }
+
+    /** El contenido de lo apartado de esa Quest, en orden. */
+    private static List<String> asides(final java.util.Map<String, String> files, final String name) {
+        final List<String> out = new java.util.ArrayList<>();
+        files.forEach((file, content) -> {
+            if (file.startsWith(name) && file.substring(name.length()).matches("\\.dat\\.broken-\\d{8}-\\d{6}-\\d{3}")) {
+                out.add(content);
+            }
+        });
+        return out;
+    }
+
+    /** Una Quest guardada, sin ese trozo: el fichero esta bien, lo de dentro no. */
+    private static byte[] without(final byte[] save, final String element) throws java.io.IOException {
+        final java.nio.charset.Charset utf8 = java.nio.charset.StandardCharsets.UTF_8;
+        final String xml;
+        try (java.io.InputStream in = new java.util.zip.GZIPInputStream(new java.io.ByteArrayInputStream(save))) {
+            xml = new String(in.readAllBytes(), utf8);
+        }
+        final int from = xml.indexOf("<" + element + ">");
+        final String end = "</" + element + ">";
+        final java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (java.io.OutputStream zip = new java.util.zip.GZIPOutputStream(out)) {
+            zip.write((xml.substring(0, from) + xml.substring(xml.indexOf(end, from) + end.length())).getBytes(utf8));
+        }
+        return out.toByteArray();
     }
 
     private static PaperCard pickWithSeveralPrintings() {
