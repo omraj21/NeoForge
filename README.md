@@ -74,13 +74,13 @@ To start over from scratch, delete the `datos` folder (Windows) or that one (mac
   In four-player games you can see **every opponent's battlefield at once** instead of one
   plus tabs (switched on in Settings; see below).
 - **Ascent**, a roguelike mode of our own: a run across a branching node map, with your life
-  carrying over between fights, a deck that takes shape inside the run, 37 relics, 24 events,
-  a shop, rest sites and ten Ascension levels with milestone unlocks.
+  carrying over between fights, a deck that takes shape inside the run, over 90 relics,
+  26 events, a shop, rest sites and ten Ascension levels with milestone unlocks.
 - **Horde mode**, solo: your deck against a library that plays itself. Nine hordes, three
   difficulties, three sizes, and 20 or 40 life (see below).
 - **Adventure** — Forge's Adventure mode **as it is** (world map, towns and dungeons), with
-  NeoForge's duels and deck builder inside it. It opens in its own window. Windows only for
-  now.
+  NeoForge's duels and deck builder inside it. It opens in its own window. Windows and Linux
+  only for now.
 - **Quest** (Forge's classic campaign mode): duels, 37 challenges, 93 worlds, a booster shop,
   a bazaar and a collection.
 - **Draft** and **Sealed**, picking your own expansion, with the deck editable from your pool.
