@@ -3,7 +3,10 @@ package forge.neo.card;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 
 import javax.imageio.ImageIO;
 
@@ -45,9 +48,9 @@ public final class ImageSave {
 
     /**
      * Escribe {@code bytes} en {@code destination} si son una imagen que se
-     * puede decodificar. Pasa por un {@code .tmp} para que nadie lea una
-     * descarga a medias; si algo falla, lo que hubiera en {@code destination}
-     * se queda como estaba.
+     * puede decodificar. Pasa por un temporal para que nadie lea una descarga a
+     * medias; si algo falla, lo que hubiera en {@code destination} se queda como
+     * estaba. Ver {@link #replace}.
      *
      * @return si ha quedado guardada
      */
@@ -62,19 +65,28 @@ public final class ImageSave {
                 || ImageIO.read(new ByteArrayInputStream(bytes)) == null) {
             return false;
         }
-        final File tmp = new File(destination.getPath() + ".tmp");
-        final File parent = tmp.getParentFile();
-        if (parent != null) {
-            parent.mkdirs();
-        }
-        Files.write(tmp.toPath(), bytes);
-        if (destination.exists()) {
-            destination.delete();
-        }
-        if (!tmp.renameTo(destination)) {
-            tmp.delete();
-            return false;
-        }
+        replace(new ByteArrayInputStream(bytes), destination);
         return true;
+    }
+
+    /**
+     * Cambia {@code destination} por lo que da {@code source}, o la deja como
+     * estaba (26-12-2026). Cada descarga con su temporal: con un nombre fijo,
+     * dos de la misma carta a la vez escribian en el mismo. Y con
+     * {@code ATOMIC_MOVE}, que pisa la de antes o falla sin tocarla (en Windows,
+     * si otro hilo la tiene abierta); {@code REPLACE_EXISTING} la borra primero.
+     */
+    public static void replace(final InputStream source, final File destination) throws IOException {
+        final File folder = destination.getAbsoluteFile().getParentFile();
+        folder.mkdirs();
+        final Path tmp = Files.createTempFile(folder.toPath(), "neo-img", ".tmp");
+        try {
+            // Se vuelve a crear, con los permisos de siempre: el de
+            // createTempFile solo lo puede leer su duenyo.
+            Files.copy(source, tmp, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tmp, destination.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        } finally {
+            tmp.toFile().delete();
+        }
     }
 }

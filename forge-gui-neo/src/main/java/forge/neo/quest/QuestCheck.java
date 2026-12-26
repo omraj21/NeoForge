@@ -98,6 +98,7 @@ public final class QuestCheck {
         ok &= checkOne(NeoQuest.Modalidad.ESTANDAR);
         System.out.println();
         ok &= checkShop();
+        ok &= checkPrices();
         System.out.println();
         ok &= checkPrize();
         System.out.println();
@@ -1456,6 +1457,61 @@ public final class QuestCheck {
         NeoQuest.delete(name);
         System.out.println(ok ? "  OK" : "  FALLO");
         return ok;
+    }
+
+    /**
+     * Los precios reales (QuestPrices): cuenta lo ultimo que se ha elegido. Un
+     * "No" con la lista bajando no servia, que al acabar la volvia a poner
+     * (26-12-2026). Sin red y en una carpeta temporal: la del jugador no se toca.
+     */
+    private static boolean checkPrices() {
+        System.out.println("  --- Precios reales: cuenta lo ultimo que se elige ---");
+        java.io.File dir = null;
+        try {
+            dir = java.nio.file.Files.createTempDirectory("neo-questcheck-precios-").toFile();
+            final java.io.File list = new java.io.File(dir, "all-prices.txt");
+
+            final int asked = QuestPrices.request();
+            QuestPrices.remove(list);
+            final boolean late = downloaded("tarde", list, asked);
+            final boolean off = !late && !list.exists();
+            System.out.printf(Locale.ROOT, "  [%s] un \"No\" con la lista bajando: al acabar no se pone%n",
+                    off ? "OK " : "MAL");
+
+            final int first = QuestPrices.request();
+            final int second = QuestPrices.request();
+            final boolean early = downloaded("primera", list, first) || list.exists();
+            final boolean put = downloaded("segunda", list, second);
+            final boolean again = downloaded("primera", list, first);
+            final String now = list.isFile() ? java.nio.file.Files.readString(list.toPath()) : "nada";
+            final boolean last = !early && put && !again && "segunda".equals(now);
+            System.out.printf(Locale.ROOT,
+                    "  [%s] dos a la vez: la primera no entra ni si acaba antes (%s) ni si acaba despues (%s); queda: %s%n",
+                    last ? "OK " : "MAL", !early, !again, now);
+
+            QuestPrices.remove(list);
+            final boolean gone = !list.exists();
+            System.out.printf(Locale.ROOT, "  [%s] un \"No\" con la lista puesta la quita%n", gone ? "OK " : "MAL");
+            return off && last && gone;
+        } catch (final java.io.IOException e) {
+            System.out.println("  [MAL] los precios, sin excepciones: " + e);
+            return false;
+        } finally {
+            if (dir != null) {
+                for (final java.io.File f : dir.listFiles()) {
+                    f.delete();
+                }
+                dir.delete();
+            }
+        }
+    }
+
+    /** Lo que hace una descarga al acabar, con {@code text} de lista. */
+    private static boolean downloaded(final String text, final java.io.File list, final int request)
+            throws java.io.IOException {
+        final java.io.File tmp = java.io.File.createTempFile("all-prices", ".part", list.getParentFile());
+        java.nio.file.Files.writeString(tmp.toPath(), text);
+        return QuestPrices.install(tmp, list, request);
     }
 
     /**

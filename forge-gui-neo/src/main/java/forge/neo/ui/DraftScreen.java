@@ -373,16 +373,16 @@ public class DraftScreen extends BorderPane {
         }
         biggestPack = Math.max(biggestPack, draft.currentCards().size());
         final boolean showRanking = NeoSettings.showDraftRanking();
+        shown = new Shown(draft.currentCards());
         int i = 0;
-        // Como en Arena: por rareza, y la tierra basica al final (PackOrder).
-        for (final PaperCard pc : forge.neo.draft.PackOrder.sort(draft.currentCards())) {
+        for (final PaperCard pc : shown.cards()) {
             final CardNode node = new CardNode(packCardWidth);
             final CardView view = CardView.getCardForUi(pc);
             node.setCard(view);
             // Detras de casilla en Ajustes (NeoSettings.DRAFT_RANKING): a quien
             // ya sabe draftear el numero le da la respuesta antes de pensarla.
             // Sin dato de Forge, sin pastilla (DraftRank): un 0 parecia "la peor".
-            node.setDraftRank(showRanking ? forge.neo.draft.DraftRank.of(pc) : null);
+            node.setDraftRank(showRanking ? shown.rank(i) : null);
             node.hoverProperty().addListener((o, was, is) -> {
                 if (is) {
                     detail.show(view);
@@ -403,6 +403,26 @@ public class DraftScreen extends BorderPane {
 
     /** El sobre que hay pintado (ronda, pick, cartas): si no cambia, no se repinta. */
     private List<Object> shownPack;
+
+    /**
+     * El sobre como esta PINTADO: la casilla {@code i} de la rejilla es
+     * {@code cards().get(i)}, y su nota sale de ahi. El motor lo guarda en otro
+     * orden, y al tocar el ajuste las notas caian en otras cartas (26-12-2026).
+     * Publico y sin JavaFX para probarlo en {@code draftcheck}.
+     */
+    public record Shown(List<PaperCard> cards) {
+
+        public Shown {
+            // Como en Arena: por rareza, y la tierra basica al final (PackOrder).
+            cards = forge.neo.draft.PackOrder.sort(cards);
+        }
+
+        public Integer rank(final int i) {
+            return forge.neo.draft.DraftRank.of(cards.get(i));
+        }
+    }
+
+    private Shown shown = new Shown(List.of());
 
     /** Cuantos picks habia en la tira la ultima vez que se pinto. */
     private int shownPicked = -1;
@@ -606,13 +626,9 @@ public class DraftScreen extends BorderPane {
      */
     public void refreshRanking() {
         final boolean showRanking = NeoSettings.showDraftRanking();
-        final List<PaperCard> cards = draft.currentCards();
         int i = 0;
         for (final javafx.scene.Node n : pack.getChildren()) {
-            if (i >= cards.size()) {
-                break;
-            }
-            ((CardNode) n).setDraftRank(showRanking ? forge.neo.draft.DraftRank.of(cards.get(i)) : null);
+            ((CardNode) n).setDraftRank(showRanking ? shown.rank(i) : null);
             i++;
         }
     }

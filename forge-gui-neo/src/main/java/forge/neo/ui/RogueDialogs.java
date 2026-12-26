@@ -21,6 +21,7 @@ import forge.util.Localizer;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
@@ -734,7 +735,7 @@ public final class RogueDialogs implements RoguePrompts {
                 v.getChildren().add(name);
                 Tooltip.install(v, new Tooltip(clean(item.traitEffect().getDescription())));
             } else if (item.type() == BazaarItem.Type.CARRY_CARD && item.carryCardType() != null) {
-                final Label kind = new Label(NeoText.get("rogue.carry." + item.carryCardType().name().toLowerCase()));
+                final Label kind = new Label(NeoText.get("rogue.carry." + item.carryCardType().name().toLowerCase(Locale.ROOT)));
                 kind.getStyleClass().add("rogue-choice-desc");
                 v.getChildren().add(kind);
             }

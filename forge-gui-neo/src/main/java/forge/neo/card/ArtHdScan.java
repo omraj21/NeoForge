@@ -10,6 +10,7 @@ import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -309,6 +310,16 @@ public final class ArtHdScan {
     }
 
     /**
+     * El codigo de la expansion en minusculas, como lo quiere Scryfall. El motor
+     * ya lo da en minusculas, pero en las del idioma del equipo: en turco, la I
+     * de MID sale sin punto y Scryfall no la encuentra. Pasarlo antes por
+     * mayusculas se lo devuelve (26-12-2026).
+     */
+    public static String asciiCode(final String code) {
+        return code.toUpperCase(Locale.ROOT).toLowerCase(Locale.ROOT);
+    }
+
+    /**
      * Todas las impresiones de una expansion en Scryfall, por paginas. null si
      * no se ha podido (sin red, limitados); lista vacia si Scryfall no la
      * tiene (404).
@@ -316,7 +327,7 @@ public final class ArtHdScan {
     private static List<JsonObject> searchSet(final String scryfallCode, final Progress progress,
                                               final AtomicBoolean cancel) {
         final List<JsonObject> out = new ArrayList<>();
-        String next = "https://api.scryfall.com/cards/search?q=e%3A" + scryfallCode.toLowerCase()
+        String next = "https://api.scryfall.com/cards/search?q=e%3A" + asciiCode(scryfallCode)
                 + "&unique=prints&include_extras=true&include_variations=true";
         int pages = 0;
         int retries = 0;
