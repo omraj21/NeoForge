@@ -62,6 +62,7 @@ public final class DeckRulesCheck {
         copyKeepsArtAndFoil();
         updateFromLinkTakesItsName();
         collectionsKeepDecksApart();
+        receivedNamesAreSafeAsFiles();
         newNamesDoNotOverwriteAnotherDeck();
         failedRenamesKeepTheDeck();
         failedMovesKeepTheDeck();
@@ -1561,6 +1562,105 @@ public final class DeckRulesCheck {
                 !DeckCollections.list(format).contains(col) && !DeckCollections.list(format).contains(col2)
                         && !format.storage().contains(a) && !format.storage().contains(b)
                         && !format.storage().contains(b + " (2)"));
+    }
+
+    /**
+     * <b>Un nombre que viene de fuera no saca el mazo de su carpeta</b>
+     * ({@link DeckNames#clean}): el de una lista importada, el de un enlace y el
+     * de un pool de la red. Cada uno se guarda de verdad, y se mira el fichero
+     * que queda y el mazo leido de el.
+     *
+     * <p>En Linux la barra invertida es una letra mas y no saca nada de su
+     * carpeta: por eso cada fichero se busca tambien con "/" en su lugar, que es
+     * como lo leeria Windows.
+     */
+    private static void receivedNamesAreSafeAsFiles() {
+        final NeoFormat format = NeoFormat.ESTANDAR;
+        final String col = "__neocheck-fuera__";
+        DeckCollections.create(format, col);
+        final forge.util.storage.IStorage<Deck> store = DeckCollections.storage(format, col);
+        final CollectionContext where = new CollectionContext(format, col);
+        final java.io.File dir = new java.io.File(store.getFullPath());
+        final Runnable empty = () -> DeckCollections.decks(format, col).forEach(d -> store.delete(d.getName()));
+        empty.run();
+        final java.util.function.UnaryOperator<String> shown = s -> s == null ? "null"
+                : "\"" + (s.length() > 40 ? s.substring(0, 30) + "..." : s)
+                        .replace("\r", "\\r").replace("\n", "\\n") + "\" (" + s.length() + ")";
+
+        final String a99 = "a".repeat(99);
+        // Lo que llega, el nombre que le queda y, si no es ese mismo, su fichero.
+        final String[][] names = {
+            {"..\\evil", "evil"}, {"..\\..\\x", "x"}, {"a/b", "a b"}, {"una\rdos\n", "unados"},
+            {"  ", "Deck"}, {null, "Deck"}, {"...", "Deck"}, {"???", "Deck"},
+            {"nul", "_nul"}, {"CON.x", "_CON.x"}, {"C:ON", "_C:ON", "_CON"},
+            {a99 + " " + a99, a99}, {"a".repeat(300), a99 + "a"}, {a99 + "🐉", a99},
+            {"龍".repeat(100), "龍".repeat(80)}, {"Dragón 龍 🐉", "Dragón 龍 🐉"},
+        };
+        for (final String[] n : names) {
+            final Deck loaded = new Deck("x");
+            loaded.setName(n[0]);
+            loaded.getMain().add(card("Mountain"), 20);
+            String got;
+            boolean ok = false;
+            try {
+                final Deck saved = DeckImportNew.apply(where, loaded, null, null).saved();
+                final String file = saved.getBestFileName() + ".dck";
+                final Deck read = forge.deck.io.DeckSerializer.fromFile(new java.io.File(dir, file));
+                got = read.getName();
+                ok = got.equals(n[1]) && got.equals(DeckNames.clean(n[0])) && read.getMain().countAll() == 20
+                        && file.equals(n[n.length - 1] + ".dck") && dir.list().length == 1
+                        && new java.io.File(dir, file.replace('\\', '/')).getCanonicalFile().getParentFile()
+                                .equals(dir.getCanonicalFile());
+            } catch (final java.io.IOException | RuntimeException e) {
+                got = e.toString();
+            }
+            check("Nombres de fuera: " + shown.apply(n[0]) + " se guarda en su carpeta como " + shown.apply(got), ok);
+            empty.run();
+        }
+
+        final DeckEditor linked = DeckEditor.createNew(where, "x");
+        linked.add(card("Mountain"), 20);
+        linked.adoptName("..\\evil");
+        linked.save();
+        check("Nombres de fuera: el que trae un enlace se limpia igual",
+                "evil".equals(linked.getDeck().getName()) && List.of(dir.list()).equals(List.of("evil.dck")));
+        empty.run();
+
+        // El pool de cada evento llega dos veces, y los de los dos dan el mismo fichero.
+        final String pool = "__neocheck-pool__";
+        final forge.gamemodes.net.NetworkEvent one =
+                new forge.gamemodes.net.NetworkEvent(forge.gamemodes.net.EventFormat.SEALED);
+        final forge.gamemodes.net.NetworkEvent two =
+                new forge.gamemodes.net.NetworkEvent(forge.gamemodes.net.EventFormat.SEALED);
+        Deck last = null;
+        for (final int lands : new int[] {20, 21}) {
+            for (final forge.gamemodes.net.NetworkEvent event : List.of(one, two)) {
+                last = new Deck("x");
+                last.setName("..\\" + pool + (event == two ? "?" : ""));
+                last.getMain().add(card("Mountain"), lands);
+                forge.neo.net.NeoNetEvent.savePool(last, event);
+            }
+        }
+        final List<Deck> ofOne = forge.neo.net.NeoNetEvent.poolsFor(one.getEventId(), true);
+        final List<Deck> ofTwo = forge.neo.net.NeoNetEvent.poolsFor(two.getEventId(), true);
+        check("Nombres de fuera: el pool que llega se guarda limpio y su evento lo encuentra",
+                !ofOne.isEmpty() && pool.equals(ofOne.get(0).getName())
+                        && new java.io.File(forge.localinstance.properties.ForgeConstants.DECK_NET_EVENT_DIR,
+                                pool + ".dck").isFile());
+        check("Nombres de fuera: el mismo pool otra vez cambia su fichero, no hace un \"(2)\"",
+                ofOne.size() == 1 && ofOne.get(0).getMain().countAll() == 21);
+        check("Nombres de fuera: el de otro evento con el mismo fichero no lo pisa, es el \"(2)\"",
+                ofOne.size() == 1 && ofTwo.size() == 1 && (pool + "? (2)").equals(ofTwo.get(0).getName())
+                        && ofTwo.get(0).getMain().countAll() == 21);
+        check("Nombres de fuera: y el constructor sabe con que nombre esta guardado",
+                (pool + "? (2)").equals(DeckEditor.copyOf(
+                        new forge.neo.draft.NetPoolContext(last, true), last).getSavedAs()));
+
+        forge.gamemodes.net.NetworkEvent.deleteEventDecks(one.getEventId());
+        forge.gamemodes.net.NetworkEvent.deleteEventDecks(two.getEventId());
+        check("Nombres de fuera: la prueba no deja nada detras", DeckCollections.delete(format, col) == 0
+                && forge.neo.net.NeoNetEvent.poolsFor(one.getEventId(), true).isEmpty()
+                && forge.neo.net.NeoNetEvent.poolsFor(two.getEventId(), true).isEmpty());
     }
 
     /**
