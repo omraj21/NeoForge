@@ -46,12 +46,17 @@ public final class AscentRun {
 
     private static final String PREFIX = "ascent.";
     private static final String ACTIVE = PREFIX + "active";
+    /**
+     * El premio que se esta eligiendo: la clave de su nodo, y en
+     * {@code ascent.reward.*} la run como estaba al ganarlo. Ver {@link #openReward}.
+     */
+    private static final String REWARD = PREFIX + "reward";
 
     /**
      * Las claves de la run, sin {@code ascent.}. <b>Una clave nueva de la run se
-     * anade aqui</b>: {@link #discard} las borra, y al importar una copia entran
-     * todas o ninguna. Las preferencias y los desbloqueos no van, que no son de
-     * la run.
+     * anade aqui</b>: {@link #discard} las borra, {@link #openReward} las copia
+     * para poder volver, y al importar una copia de seguridad entran todas o
+     * ninguna. Las preferencias y los desbloqueos no van, que no son de la run.
      *
      * <p>En una clase aparte porque la copia se importa antes de arrancar el
      * motor, y leerlas de {@code AscentRun} lo cargaria.
@@ -65,8 +70,11 @@ public final class AscentRun {
         private Keys() {
         }
 
-        /** Si es de la run esta clave de los ajustes, con su {@code ascent.}. */
+        /** Si es de la run esta clave de los ajustes, con su {@code ascent.}. Las del premio abierto tambien. */
         public static boolean contains(final String key) {
+            if (key.equals(REWARD) || key.startsWith(REWARD + ".")) {
+                return true;
+            }
             for (final String k : RUN) {
                 if (key.equals(PREFIX + k)) {
                     return true;
@@ -350,6 +358,12 @@ public final class AscentRun {
             demoRun = this;
             return;
         }
+        put();
+        NeoSettings.save();
+    }
+
+    /** Pone la run en los ajustes <b>sin guardarlos</b>: eso es de quien llama. */
+    private void put() {
         // Lo quitado solo crece dentro de una run: si otra pantalla tiene una
         // copia de ESTA misma run (mismo mazo, misma semilla) y guarda lo suyo,
         // no puede borrar lo que se apunto desde aqui. Ver noteCut.
@@ -384,7 +398,6 @@ public final class AscentRun {
         NeoSettings.set(PREFIX + "duplicated", duplicated > 0 ? Integer.toString(duplicated) : null);
         NeoSettings.set(PREFIX + "theme", theme);
         NeoSettings.set(PREFIX + "fighting", fighting);
-        NeoSettings.save();
     }
 
     /**
@@ -739,14 +752,20 @@ public final class AscentRun {
         if (currentNode == null) {
             return map.entries();
         }
+        final AscentNode here = nodeAt(map, currentNode);
+        return here == null ? Collections.emptyList() : here.getNext();
+    }
+
+    /** El nodo de ese mapa con esa clave, o {@code null}. */
+    private static AscentNode nodeAt(final AscentMap map, final String key) {
         for (int r = 0; r < AscentMap.ROWS; r++) {
             for (final AscentNode n : map.row(r)) {
-                if (n.key().equals(currentNode)) {
-                    return n.getNext();
+                if (n.key().equals(key)) {
+                    return n;
                 }
             }
         }
-        return Collections.emptyList();
+        return null;
     }
 
     /** Si desde donde estas se puede ir a ese nodo. */
@@ -791,6 +810,153 @@ public final class AscentRun {
         clearedNodes.add(node.key());
         save();
         return true;
+    }
+
+    // ------------------------------------------------------------------
+    //  El premio, desde que se gana hasta que se sale de su pantalla
+    // ------------------------------------------------------------------
+
+    /**
+     * Resuelve el nodo, suma sus creditos y deja su premio <b>abierto</b>, todo en
+     * un guardado (26-12-2026): antes se guardaba el nodo como hecho sin apuntar
+     * que faltaba elegir, y cerrar el juego en esa pantalla perdia el premio.
+     *
+     * <p>Lo elegido no se apunta. Se guarda la run <b>como esta al ganar</b> y, si
+     * el juego se cierra antes de {@link #closeReward}, se vuelve a ella y se
+     * ofrece lo mismo otra vez ({@link #enter}): el premio sale de la semilla, el
+     * mazo y las reliquias, asi que cerrar el juego no sirve para rerodarlo.
+     *
+     * @param won los creditos del premio
+     * @return {@code false}, sin hacer nada, si no se podia ir a ese nodo
+     */
+    public synchronized boolean openReward(final AscentNode node, final int won) {
+        if (discarded || !demoMode && !canEnter(node)) {
+            return false;
+        }
+        // Una maqueta no guarda nada, y ensenya premios de nodos a los que no se
+        // puede ir. Y si el mazo no se puede copiar, no habria a que volver.
+        if (demoMode || !AscentDecks.keepCopy(deckName)) {
+            clear(node);
+            addCredits(won);
+            return true;
+        }
+        currentNode = node.key();
+        clearedNodes.add(node.key());
+        credits = Math.max(0, credits + won);
+        put();
+        for (final String k : Keys.RUN) {
+            NeoSettings.set(REWARD + "." + k, NeoSettings.get(PREFIX + k, null));
+        }
+        NeoSettings.set(REWARD, node.key());
+        NeoSettings.save();
+        return true;
+    }
+
+    /** Se ha salido de la pantalla del premio: lo elegido se queda como esta. */
+    public synchronized void closeReward() {
+        if (discarded || demoMode) {
+            return;
+        }
+        if (forgetReward()) {
+            NeoSettings.save();
+        }
+        // Despues, nunca antes: un premio que consta abierto necesita su copia.
+        AscentDecks.dropCopy(deckName);
+    }
+
+    /** Quita de los ajustes el premio abierto, sin guardarlos. Dice si habia algo. */
+    private static boolean forgetReward() {
+        boolean any = NeoSettings.get(REWARD, null) != null;
+        NeoSettings.set(REWARD, null);
+        for (final String key : NeoSettings.keysWithPrefix(REWARD + ".")) {
+            NeoSettings.set(key, null);
+            any = true;
+        }
+        return any;
+    }
+
+    /**
+     * Si el juego se cerro con un premio abierto, deja la run y su mazo como
+     * estaban al ganarlo. El premio sigue abierto: puede volver a cerrarse.
+     *
+     * @return el nodo del premio, o {@code null} si no hay ninguno abierto
+     */
+    static synchronized AscentNode reopenReward() {
+        final String key = demoMode ? null : NeoSettings.get(REWARD, null);
+        if (key == null) {
+            return null;
+        }
+        final AscentRun run = current();
+        if (run == null) {
+            forgetReward();
+            NeoSettings.save();
+            return null;
+        }
+        final AscentNode node = nodeAt(run.map(), key);
+        // Solo si es de esta run y sigue en ese nodo: una version de antes no sabe
+        // nada del premio, sigue la run y lo deja apuntado, y volver a el seria
+        // deshacer lo jugado con ella.
+        boolean here = node != null;
+        for (final String k : new String[]{"deck", "act", "node"}) {
+            here &= java.util.Objects.equals(NeoSettings.get(PREFIX + k, null),
+                    NeoSettings.get(REWARD + "." + k, null));
+        }
+        // Sin la copia del mazo no hay a que volver: lo que ya se cogio se queda.
+        if (!here || !AscentDecks.restoreCopy(run.deckName)) {
+            run.closeReward();
+            return null;
+        }
+        for (final String k : Keys.RUN) {
+            NeoSettings.set(PREFIX + k, NeoSettings.get(REWARD + "." + k, null));
+        }
+        NeoSettings.save();
+        System.out.println("[ascenso] quedo un premio sin terminar de elegir: se vuelve a abrir");
+        return node;
+    }
+
+    /** Lo que se encuentra al entrar en el modo ({@link #enter}). */
+    public static final class Entry {
+        /** La run en curso, o {@code null} si no hay ninguna. */
+        public final AscentRun run;
+        /** Si al entrar se ha pasado de acto, o si la run ya estaba ganada. */
+        public final Step step;
+        /** El nodo cuyo premio falta por elegir, o {@code null}. */
+        public final AscentNode pending;
+
+        private Entry(final AscentRun run, final Step step, final AscentNode pending) {
+            this.run = run;
+            this.step = step;
+            this.pending = pending;
+        }
+    }
+
+    /**
+     * Entrar en el modo: la run guardada, despues de arreglar lo que dejara a
+     * medias un cierre del juego. Aqui, y no en la pantalla, para que
+     * {@code ascentcheck} pase por el mismo orden que el juego.
+     */
+    public static Entry enter() {
+        final AscentNode pending = reopenReward();
+        final AscentRun run = current();
+        if (run == null) {
+            return new Entry(null, Step.CONTINUE, null);
+        }
+        // EL JUEGO SE CERRO CON UNA PARTIDA A MEDIAS: el combate se repite,
+        // como en Slay the Spire (Ana, 29-11-2026, por Discord: Android cerraba
+        // el juego en segundo plano y se perdian runs). Hasta entonces contaba
+        // como perdida (28-10-2026), contra las trampas; se cambio a proposito.
+        // Salir por Escape sigue costando la run (§13b de el plan de Ascenso).
+        if (run.wasInterrupted()) {
+            System.out.println("[ascenso] el juego se cerro a mitad de una partida: el combate se repite");
+            run.clearFighting();
+        }
+        // El cambio de acto, tambien ANTES de la pantalla de continuar: a quien
+        // tenga una run atascada del fallo del 17-09-2026 (jefe del acto 1
+        // ganado y sin salida), esa pantalla le diria "acto 1" y al continuar
+        // apareceria en el 2 — que se lee como otro fallo. advance() es
+        // idempotente, asi que volver a llamarlo desde showMap no hace nada.
+        // Con un premio abierto, no: es de este acto y falta elegirlo.
+        return new Entry(run, pending == null ? run.advance() : Step.CONTINUE, pending);
     }
 
     /** Si el jefe de este acto ya cayo. */

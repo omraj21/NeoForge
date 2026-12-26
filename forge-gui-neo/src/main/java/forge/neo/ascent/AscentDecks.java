@@ -1,6 +1,8 @@
 package forge.neo.ascent;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -11,8 +13,10 @@ import java.util.Set;
 
 import forge.deck.Deck;
 import forge.item.PaperCard;
+import forge.deck.io.DeckSerializer;
 import forge.deck.io.DeckStorage;
 import forge.localinstance.properties.ForgeConstants;
+import forge.neo.data.SafeFiles;
 import forge.util.storage.IStorage;
 import forge.util.storage.StorageImmediatelySerialized;
 
@@ -47,6 +51,9 @@ public final class AscentDecks {
 
     /** El nombre de la carpeta dentro de {@code decks/}. */
     private static final String FOLDER = "ascenso";
+
+    /** La copia de {@link #keepCopy}. No es un .dck: saldria como un mazo mas. */
+    private static final String COPY = ".premio";
 
     private static IStorage<Deck> storage;
 
@@ -150,6 +157,72 @@ public final class AscentDecks {
             save(deck);
         }
         return deck;
+    }
+
+    // ------------------------------------------------------------------
+    //  Como estaba el mazo al ganar un premio (AscentRun.openReward)
+    // ------------------------------------------------------------------
+
+    private static File fileOf(final String name, final String extension) {
+        return new File(new File(ForgeConstants.DECK_BASE_DIR, FOLDER),
+                new Deck(name).getBestFileName() + extension);
+    }
+
+    /**
+     * Copia el mazo de esa run al lado, para poder deshacer lo que se coja de un
+     * premio que no se termino de elegir.
+     *
+     * @return {@code false} si no se ha podido (en una maqueta, nunca se copia)
+     */
+    static synchronized boolean keepCopy(final String name) {
+        if (name == null || inMemory != null) {
+            return false;
+        }
+        try {
+            SafeFiles.write(fileOf(name, COPY),
+                    Files.readAllBytes(fileOf(name, DeckStorage.FILE_EXTENSION).toPath()));
+            return true;
+        } catch (final IOException | RuntimeException e) {
+            System.out.println("[ascenso] no se ha podido copiar el mazo antes del premio: " + e);
+            return false;
+        }
+    }
+
+    /**
+     * Deja el mazo como lo guardo {@link #keepCopy}. La copia no se borra: hasta
+     * que se cierre el premio puede volver a hacer falta.
+     *
+     * @return {@code false}, sin tocar el mazo, si no hay copia que se pueda leer
+     */
+    static synchronized boolean restoreCopy(final String name) {
+        if (name == null || inMemory != null) {
+            return false;
+        }
+        final File copy = fileOf(name, COPY);
+        try {
+            final byte[] content = Files.readAllBytes(copy.toPath());
+            final Deck deck = DeckSerializer.fromFile(copy);
+            if (deck == null || !name.equals(deck.getName()) || deck.getMain().isEmpty()) {
+                System.out.println("[ascenso] la copia del mazo no se puede leer: " + copy);
+                return false;
+            }
+            // El fichero primero: si el .dck se quedo cortado, storage() lo borra
+            // y falla al leer la carpeta.
+            SafeFiles.write(fileOf(name, DeckStorage.FILE_EXTENSION), content);
+            // Y el almacen despues, que guarda los mazos tambien en memoria.
+            save(deck);
+            return true;
+        } catch (final IOException | RuntimeException e) {
+            System.out.println("[ascenso] no se ha podido volver al mazo de antes del premio: " + e);
+            return false;
+        }
+    }
+
+    /** Borra la copia de {@link #keepCopy}, si la hay. */
+    static synchronized void dropCopy(final String name) {
+        if (name != null && inMemory == null) {
+            fileOf(name, COPY).delete();
+        }
     }
 
     // ------------------------------------------------------------------
@@ -377,7 +450,7 @@ public final class AscentDecks {
         return sb.toString();
     }
 
-    /** Borra el mazo de una run terminada. */
+    /** Borra el mazo de una run terminada, y la copia de {@link #keepCopy}. */
     public static void remove(final String name) {
         synchronized (AscentDecks.class) {
             if (inMemory != null) {
@@ -387,6 +460,7 @@ public final class AscentDecks {
                 return;
             }
         }
+        dropCopy(name);
         if (name != null && storage().contains(name)) {
             storage().delete(name);
         }

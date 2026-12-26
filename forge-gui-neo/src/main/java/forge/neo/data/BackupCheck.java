@@ -850,21 +850,23 @@ public final class BackupCheck {
 
     private static void runs(final File tmp) throws IOException {
         final String[] mine = {"ascent.active", "true", "ascent.act", "2", "ascent.life", "11", "ascent.deck", "Mia",
-            "ascent.melee", "true", "ascent.shieldsBroken", "1", "ascentChallenge.daily.streak", "4"};
+            "ascent.melee", "true", "ascent.shieldsBroken", "1", "ascent.reward", "1-0", "ascent.reward.melee", "true",
+            "ascentChallenge.daily.streak", "4"};
         final String[] over = {"ascent.active", "false", "ascent.shieldsBroken", "3"};
         final String[] theirs = {"ascent.active", "true", "ascent.act", "1", "ascent.life", "30", "ascent.deck", "Suya: 2",
-            "ascent.cut", "Sol Ring", "ascentChallenge.daily", "x", "ascentChallenge.weekly.streak", "2"};
+            "ascent.cut", "Sol Ring", "ascent.reward", "2-1", "ascent.reward.life", "30",
+            "ascentChallenge.daily", "x", "ascentChallenge.weekly.streak", "2"};
         final String[] challenge = {"ascentChallenge.daily", "x", "ascentChallenge.weekly.streak", "2"};
         final String[] my = {"decks/ascenso/Mia.dck", "mia"};
-        final String[] its = {"decks/ascenso/Suya 2.dck", "suya"};
+        final String[] its = {"decks/ascenso/Suya 2.dck", "suya", "decks/ascenso/Suya 2.premio", "suya al ganar"};
         final String[] other = {"decks/ascenso/Suya 2.dck", "otro mazo que se llama igual"};
         final String[] none = {};
         final String[] loose = {"decks/a.dck", "a"};
         final String[] pref = {"otra", "1"};
 
-        merged("con una run en marcha se queda la suya entera, y de la del zip no entra ni el mazo", NeoBackup.Mode.ADD,
+        merged("con una run en marcha se queda la suya entera, y de la del zip no entra ni el mazo ni el premio", NeoBackup.Mode.ADD,
                 folder(tmp, my, mine), folder(tmp, its, theirs), folder(tmp, my, mine));
-        merged("sin run en marcha entra la del zip entera, sin restos de la de antes", NeoBackup.Mode.ADD,
+        merged("sin run en marcha entra la del zip entera, con su premio por elegir y sin restos de la de antes", NeoBackup.Mode.ADD,
                 folder(tmp, none, over), folder(tmp, its, theirs), folder(tmp, its, theirs));
         merged("y tambien si el mazo ya esta y es el mismo", NeoBackup.Mode.ADD,
                 folder(tmp, its, over), folder(tmp, its, theirs), folder(tmp, its, theirs));

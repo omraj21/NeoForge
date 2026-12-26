@@ -74,12 +74,17 @@ final class NeoAppAscent {
      */
     void showAscent() {
         AscentRelics.install();
-        final AscentRun run = AscentRun.current();
+        final AscentRun.Entry entry = AscentRun.enter();
+        final AscentRun run = entry.run;
         if (run == null) {
             showSetup();
             return;
         }
-        if ("victory".equals(System.getProperty("neo.ascent.skipTo")) && !run.isEndless()) {
+        // Con un premio sin elegir la run no se mueve de donde esta, tampoco con
+        // los atajos de abajo: showMap() pasaria de acto y dejaria el premio atras.
+        final boolean rewardLeft = entry.pending != null;
+        AscentRun.Step paso = entry.step;
+        if (!rewardLeft && "victory".equals(System.getProperty("neo.ascent.skipTo")) && !run.isEndless()) {
             // SOLO PRUEBAS: da por resueltos todos los nodos de los tres actos
             // (sin jugarlos) para llegar a la victoria de verdad y probar el modo
             // infinito sin jugar una run entera. Usar con -Dneo.settingsFile.
@@ -92,9 +97,10 @@ final class NeoAppAscent {
                 }
             }
             System.out.println("[ascenso] prueba: saltado a la victoria — " + run);
+            paso = run.advance();
         }
         final String skipRows = System.getProperty("neo.ascent.skipTo", "");
-        if (skipRows.startsWith("rows:")) {
+        if (!rewardLeft && skipRows.startsWith("rows:")) {
             // SOLO PRUEBAS: N nodos del acto resueltos sin jugarlos, cogiendo
             // siempre el ULTIMO accesible, para que el camino zigzaguee por el
             // mapa y se pueda capturar como se pinta (Discord, 12-10-2026: el
@@ -105,6 +111,7 @@ final class NeoAppAscent {
                 run.clear(next.get(next.size() - 1));
             }
             System.out.println("[ascenso] prueba: nodos resueltos — " + run);
+            paso = run.advance();
         }
         if (Boolean.getBoolean("neo.ascent.loseNow")) {
             // SOLO PRUEBAS: cierra la run como si se hubiera perdido el duelo,
@@ -113,50 +120,62 @@ final class NeoAppAscent {
             gameOver(run, false);
             return;
         }
-        // EL JUEGO SE CERRO CON UNA PARTIDA A MEDIAS: el combate se repite,
-        // como en Slay the Spire (Ana, 29-11-2026, por Discord: Android cerraba
-        // el juego en segundo plano y se perdian runs). Hasta entonces contaba
-        // como perdida (28-10-2026), contra las trampas; se cambio a proposito.
-        // Salir por Escape sigue costando la run (§13b de el plan de Ascenso).
-        if (run.wasInterrupted()) {
-            System.out.println("[ascenso] el juego se cerro a mitad de una partida: el combate se repite");
-            run.clearFighting();
-        }
-        if (Integer.getInteger("neo.ascent.enterAt", 0) > 0
-                || Integer.getInteger("neo.ascent.hoverAt", 0) > 0) {
+        if (!rewardLeft && (Integer.getInteger("neo.ascent.enterAt", 0) > 0
+                || Integer.getInteger("neo.ascent.hoverAt", 0) > 0)) {
             showMap(run);
             return;
         }
-        // El cambio de acto, tambien ANTES de la pantalla de continuar: a quien
-        // tenga una run atascada del fallo del 17-09-2026 (jefe del acto 1
-        // ganado y sin salida), esa pantalla le diria "acto 1" y al continuar
-        // apareceria en el 2 — que se lee como otro fallo. advance() es
-        // idempotente, asi que volver a llamarlo desde showMap no hace nada.
-        if (run.advance() == AscentRun.Step.RUN_COMPLETED) {
+        if (paso == AscentRun.Step.RUN_COMPLETED) {
             victory(run);
             return;
         }
         // Con una run a medias, primero se pregunta: continuar la lleva a SU
         // mapa; abandonar pasa por su propio confirm (principio 6b).
-        showPick(run);
+        showPick(run, entry.pending);
     }
 
-    /** Continuar o abandonar la run que hay, sin cargar el mapa entero. */
-    void showPick(final AscentRun run) {
+    /**
+     * Continuar o abandonar la run que hay, sin cargar el mapa entero.
+     *
+     * @param pending el nodo cuyo premio no se termino de elegir, o {@code null}:
+     *                continuar lleva a ese premio, y de ahi al mapa
+     */
+    void showPick(final AscentRun run, final AscentNode pending) {
+        if (pending != null && run.getTheme() != null) {
+            // Como en showMap: el premio la necesita, y calcularla pararia la pantalla.
+            forge.neo.ascent.AscentDeckTheme.warmUp();
+        }
         app.scene.setRoot(new AscentPickScreen(run, app.cardWidth, new AscentPickScreen.Actions() {
             @Override
             public void continueRun() {
-                showMap(run);
+                if (pending == null) {
+                    showMap(run);
+                } else {
+                    // Sin sumar los creditos: se guardaron al ganarlo.
+                    showReward(run, AscentRewards.of(run, pending));
+                }
             }
 
             @Override
             public void deck() {
-                app.scene.setRoot(new AscentDeckScreen(run, app.cardWidth, () -> showPick(run)));
+                // Con un premio sin elegir solo se mira, como desde el propio
+                // premio: volver a cargar la run desharia un cambio de arte.
+                app.scene.setRoot(new AscentDeckScreen(run, app.cardWidth,
+                        () -> showPick(run, pending), pending == null));
                 app.applyScale();
             }
 
             @Override
             public void abandon() {
+                if (pending != null) {
+                    // Ese nodo ya esta ganado: si era el del jefe, lo que se deja
+                    // es el acto siguiente, o una run que ya esta ganada.
+                    run.closeReward();
+                    if (run.advance() == AscentRun.Step.RUN_COMPLETED) {
+                        victory(run);
+                        return;
+                    }
+                }
                 if (run.isEndless()) {
                     // Abandonar en modo infinito tambien cuenta hasta donde
                     // llegaste: la run ya estaba ganada.
@@ -477,7 +496,7 @@ final class NeoAppAscent {
             return;
         }
         if ("pick".equals(which)) {
-            showPick(demo);
+            showPick(demo, null);
             return;
         }
         if ("shop".equals(which)) {
@@ -683,7 +702,6 @@ final class NeoAppAscent {
             return;
         }
         // Tesoro: se cobra el premio y al mapa.
-        run.clear(node);
         reward(run, node);
     }
 
@@ -739,11 +757,12 @@ final class NeoAppAscent {
                         gameOver(run, got.won);
                         return;
                     }
-                    // Se marca resuelto AL GANARLO, nunca al entrar.
-                    run.clear(node);
+                    // Se marca resuelto AL GANARLO, nunca al entrar: aqui, o
+                    // en reward() a la vez que se abre su premio.
                     if (got.shieldBroke) {
                         // Perdido, pero el escudo te ha salvado: sin premio, y
                         // se dice al volver al mapa (AscentRelics.SHIELD).
+                        run.clear(node);
                         showMap(run);
                         if (app.scene.getRoot() instanceof AscentMapScreen) {
                             ((AscentMapScreen) app.scene.getRoot()).showShieldBroke(run.getLife());
@@ -773,17 +792,30 @@ final class NeoAppAscent {
         engine.start();
     }
 
-    /** El premio del nodo, si da alguno. */
+    /** Marca el nodo como resuelto y da su premio, si tiene alguno. */
     private void reward(final AscentRun run, final AscentNode node) {
         final AscentRewards.Reward got = AscentRewards.of(run, node);
-        if (got.credits > 0) {
-            run.addCredits(got.credits);
-        }
         if (got.cards.isEmpty() && got.relics.isEmpty()) {
+            run.clear(node);
+            if (got.credits > 0) {
+                run.addCredits(got.credits);
+            }
             showMap(run);
             return;
         }
-        app.scene.setRoot(new AscentRewardScreen(run, got, app.cardWidth, () -> showMap(run)));
+        if (run.openReward(node, got.credits)) {
+            showReward(run, got);
+        } else {
+            showMap(run);
+        }
+    }
+
+    /** La pantalla de elegir. Hasta que se sale de ella, el premio sigue abierto. */
+    private void showReward(final AscentRun run, final AscentRewards.Reward got) {
+        app.scene.setRoot(new AscentRewardScreen(run, got, app.cardWidth, () -> {
+            run.closeReward();
+            showMap(run);
+        }));
         app.applyScale();
     }
 
