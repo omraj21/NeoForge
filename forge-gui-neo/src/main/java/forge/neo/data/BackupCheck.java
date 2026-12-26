@@ -14,9 +14,13 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeMap;
+import java.util.regex.MatchResult;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
+
+import forge.neo.ascent.AscentRun;
 
 /**
  * Exportar e importar tus datos ({@link NeoBackup}) sin ventana y sin tocar
@@ -840,6 +844,14 @@ public final class BackupCheck {
         merged("y con Reemplazar, todos los del zip encima de los suyos", NeoBackup.Mode.REPLACE,
                 folder(tmp, my, mine, prefs), folder(tmp, its, theirs, itsPrefs),
                 folder(tmp, its, theirs, prefs, itsPrefs));
+
+        // El .class lleva todas las claves que se guardan, se usen o no, y leerlo no lo carga.
+        final String code = new String(BackupCheck.class.getResourceAsStream("/forge/neo/ascent/AscentRun.class")
+                .readAllBytes(), StandardCharsets.ISO_8859_1);
+        final Object[] missing = Pattern.compile("(?<![\\w.])ascent\\.\\w+").matcher(code).results()
+                .map(MatchResult::group).filter(k -> !AscentRun.Keys.contains(k)).toArray();
+        check(code.contains("ascent.seed") && missing.length == 0, "la run no guarda ninguna clave que falte en su lista",
+                "faltan en AscentRun.Keys: " + java.util.Arrays.toString(missing));
     }
 
     private static void events(final File tmp) throws IOException {
