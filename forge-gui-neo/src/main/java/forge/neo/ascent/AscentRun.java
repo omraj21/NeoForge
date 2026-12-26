@@ -736,7 +736,7 @@ public final class AscentRun {
         }
     }
 
-    /** Si el juego se cerro con una partida a medias: cuenta como perdida. */
+    /** Si el juego se cerro con una partida a medias: el combate se repite (ver {@link #fighting}). */
     public boolean wasInterrupted() {
         return fighting != null;
     }

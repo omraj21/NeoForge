@@ -1005,8 +1005,9 @@ public final class NeoMain {
                 }
                 break;
             case "reliccheck":
-                // Las 37 reliquias, JUGADAS: una partida por cada una, mirando
-                // en la mesa que el efecto ocurre de verdad. Va aparte de
+                // Las reliquias, JUGADAS: una partida por cada una, mirando en
+                // la mesa que el efecto ocurre de verdad (las pocas que la sonda
+                // no puede ver se dicen y se pasan). Va aparte de
                 // ascentcheck porque es lo unico del modo que tarda minutos, y
                 // porque lo que caza es de otra naturaleza: no que el modo se
                 // recorra, sino que un script mal escrito NO hace nada y Forge

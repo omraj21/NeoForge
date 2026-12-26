@@ -749,11 +749,11 @@ public class NeoGuiBase implements IGuiBase {
 
     // La tienda y el bazar de la aventura, pedidos POR EL MOTOR.
     //
-    // Nosotros no entramos por aqui: nuestra tienda la abre QuestScreen y habla
-    // con NeoQuestShop directamente. Esto es el camino de la GUI vieja, que se
-    // deja apuntado en vez de reventar — el bazar, ademas, todavia no existe.
+    // Nosotros no entramos por aqui: los nuestros los abre QuestScreen y hablan
+    // con NeoQuestShop y NeoQuestBazaar directamente. Esto es el camino de la
+    // GUI vieja, que se deja apuntado en vez de reventar.
     @Override public void showSpellShop() { System.out.println("[neo] la tienda se abre desde la aventura"); }
-    @Override public void showBazaar() { System.out.println("[neo] el bazar todavia no esta"); }
+    @Override public void showBazaar() { System.out.println("[neo] el bazar se abre desde la aventura"); }
 
     @Override
     public IGuiGame getNewGuiGame() {
