@@ -137,8 +137,17 @@ final class ImportJournal {
 
     /** Todo esta escrito y en el disco: a partir de aqui ya no se deshace. */
     void done(final NeoBackup.Probe probe) throws IOException {
-        probe.at("done");
-        write(DONE);
+        try {
+            probe.at("done");
+            write(DONE);
+        } catch (final IOException e) {
+            // En una carpeta de red puede dar error y haberse escrito. Si se deshiciera y
+            // se cortara, el siguiente arranque leeria "done" y borraria lo apartado.
+            final ImportJournal now = read(root);
+            if (now == null || !now.isDone()) {
+                throw e;
+            }
+        }
     }
 
     // ==================================================================

@@ -618,6 +618,28 @@ public final class BackupCheck {
         check(before.equals(data(root)), "al volver a abrir vuelve el resto, sin tocar lo jugado mientras tanto",
                 "acabar de deshacer ha tocado lo que ya estaba en su sitio: " + data(root));
 
+        // En una carpeta de red, escribir puede dar error y haberse escrito.
+        final File whole = player(new File(tmp, "en-red-sin-error"));
+        importar(whole, zip, NeoBackup.Mode.REPLACE);
+        final File net = player(new File(tmp, "en-red"));
+        NeoBackup.stage(net, zip, NeoBackup.Mode.REPLACE);
+        NeoBackup.applyPending(places(net), new NeoBackup.Probe() {
+            @Override
+            void at(final String step) throws IOException {
+                if (step.equals("done")) {
+                    write(net, ImportJournal.FILE, read(net, ImportJournal.FILE).replaceFirst("started", "done"));
+                    throw new IOException("fallo de prueba en " + step);
+                }
+                if (step.startsWith("back ")) {
+                    throw new Error("corte de prueba en " + step);
+                }
+            }
+        });
+        NeoBackup.applyPending(places(net));
+        check(undated(whole).equals(undated(net)) && NeoBackup.takeResult(net).getProperty("error") == null,
+                "si se ha apuntado que acabo bien ya no se deshace, aunque apuntarlo haya dado error",
+                "se deshace algo que ya estaba apuntado como acabado: " + data(net));
+
         // Importo bien, no se pudo limpiar, y el jugador prepara otro zip.
         final File other = zip(new File(tmp, "otro.zip"), "data/decks/Otro.dck", "otro", NeoBackup.MANIFEST, "format=1\n");
         for (final boolean locked : new boolean[] {true, false}) {
