@@ -199,6 +199,10 @@ public final class BackupCheck {
             refusals(tmp);
             ownFiles(tmp);
             links(tmp);
+            runs(tmp);
+            events(tmp);
+            seasons(tmp);
+            withoutDecks(tmp);
         } finally {
             delete(tmp);
         }
@@ -768,6 +772,238 @@ public final class BackupCheck {
             s.append(items[i]).append(' ').append(new File(root, items[i + 1]).getAbsolutePath()).append('\n');
         }
         write(root, ImportJournal.FILE, s.append("end\n").toString());
+    }
+
+    // ------------------------------------------------------------------
+    // Lo que entra entero o no entra (26-12-2026)
+
+    private static void runs(final File tmp) throws IOException {
+        final String[] mine = {"ascent.active", "true", "ascent.act", "2", "ascent.life", "11", "ascent.deck", "Mia",
+            "ascent.melee", "true", "ascent.shieldsBroken", "1", "ascentChallenge.daily.streak", "4"};
+        final String[] over = {"ascent.active", "false", "ascent.shieldsBroken", "3"};
+        final String[] theirs = {"ascent.active", "true", "ascent.act", "1", "ascent.life", "30", "ascent.deck", "Suya: 2",
+            "ascent.cut", "Sol Ring", "ascentChallenge.daily", "x", "ascentChallenge.weekly.streak", "2"};
+        final String[] challenge = {"ascentChallenge.daily", "x", "ascentChallenge.weekly.streak", "2"};
+        final String[] my = {"decks/ascenso/Mia.dck", "mia"};
+        final String[] its = {"decks/ascenso/Suya 2.dck", "suya"};
+        final String[] other = {"decks/ascenso/Suya 2.dck", "otro mazo que se llama igual"};
+        final String[] none = {};
+        final String[] loose = {"decks/a.dck", "a"};
+        final String[] pref = {"otra", "1"};
+
+        merged("con una run en marcha se queda la suya entera, y de la del zip no entra ni el mazo", NeoBackup.Mode.ADD,
+                folder(tmp, my, mine), folder(tmp, its, theirs), folder(tmp, my, mine));
+        merged("sin run en marcha entra la del zip entera, sin restos de la de antes", NeoBackup.Mode.ADD,
+                folder(tmp, none, over), folder(tmp, its, theirs), folder(tmp, its, theirs));
+        merged("y tambien si el mazo ya esta y es el mismo", NeoBackup.Mode.ADD,
+                folder(tmp, its, over), folder(tmp, its, theirs), folder(tmp, its, theirs));
+        merged("pero no si hay otro mazo con ese nombre: la run seguiria con el que no es", NeoBackup.Mode.ADD,
+                folder(tmp, other, over), folder(tmp, its, theirs), folder(tmp, other, over, challenge));
+        merged("ni si el zip no trae el suyo para compararlo", NeoBackup.Mode.ADD,
+                folder(tmp, other, over), folder(tmp, my, theirs), folder(tmp, join(other, my), over, challenge));
+        merged("una run terminada no entra: no hay nada que traer", NeoBackup.Mode.ADD,
+                folder(tmp, none), folder(tmp, none, over), folder(tmp, none));
+        merged("la run y el reto quedan como en el zip, sin claves de los de antes", NeoBackup.Mode.REPLACE,
+                folder(tmp, my, mine), folder(tmp, its, theirs), folder(tmp, its, theirs));
+        merged("y si el zip no trae run, no queda ninguna", NeoBackup.Mode.REPLACE,
+                folder(tmp, my, mine), folder(tmp, loose, pref), folder(tmp, loose, pref));
+
+        // Lo que empieza igual y no es de la partida: preferencias y desbloqueos.
+        final String[] prefs = {"ascent.rememberArt", "false", "ascentUnlock.mio", "1", "tournament.rivals.PAUPER", "mios",
+            "tournament.rivals.ESTANDAR", "mios"};
+        final String[] itsPrefs = {"ascent.rememberArt", "true", "ascentUnlock.suyo", "1", "ascent.deckByType", "x",
+            "tournament.rivals.PAUPER", "suyos", "tournament.rivals.COMMANDER", "suyos"};
+        merged("las preferencias y los desbloqueos entran clave a clave, los que faltan", NeoBackup.Mode.ADD,
+                folder(tmp, my, mine, prefs), folder(tmp, its, theirs, itsPrefs),
+                folder(tmp, my, mine, itsPrefs, prefs));
+        merged("y con Reemplazar, todos los del zip encima de los suyos", NeoBackup.Mode.REPLACE,
+                folder(tmp, my, mine, prefs), folder(tmp, its, theirs, itsPrefs),
+                folder(tmp, its, theirs, prefs, itsPrefs));
+    }
+
+    private static void events(final File tmp) throws IOException {
+        final String[] nueva = {"draft.Nueva.wins", "3", "draft.Nueva.label", "a.b", "draft.Nueva.seats", "1;2"};
+        final String[] dots = {"draft.Liga 1.5.wins.losses", "6", "draft.Que? / si.arena", "true", "draft.Vacia.wins", "1",
+            "sealed.Mi. liga.pods", "true"};
+        final String[] torneo = {"tournament.Torneo 1.format", "PAUPER", "tournament.Torneo 1.roundCount", "1",
+            "tournament.Torneo 1.round.0", "0,2", "tournament.Torneo 1.pending", "-1"};
+        final String[] skipped = {"draft.Mi. liga.wins", "2", "draft.Mi. liga.losses", "1", "draft.Mi. liga.label", "Suya",
+            "draft.Repetida.wins", "1", "draft.Sin mazo.wins", "1", "tournament.Torneo 2.round.0", "1,2", "tournament.Torneo 2.format", "COMMANDER"};
+        final File theirs = folder(tmp, new String[] {"decks/commander/b.dck", "b"}, nueva, dots, torneo, skipped, new String[] {
+            "draft.Borrada.wins", "4", "draftCurrent", "Nueva", "tournamentCurrent", "Torneo 1", "sealedCurrent", "Borrado"});
+        for (final String kind : new String[] {"draft/Mi. liga", "draft/Nueva", "draft/Liga 1.5.wins", "draft/Vacia",
+            "draft/Repetida", "draft/Sin mazo", "sealed/Mi. liga"}) {
+            event(theirs, kind, kind.substring(kind.indexOf('/') + 1), 7, "suya");
+        }
+        event(theirs, "draft/Que  si", "Que? / si", 7, "suya");
+        event(theirs, "tournament/Torneo 1", "Su mazo", 3, "suya");
+        event(theirs, "tournament/Torneo 2", "Su mazo", 3, "suya");
+
+        final String[] mine = {"draft.Repetida.wins", "5", "draft.Repetida.season", "s1", "tournament.Torneo 2.format", "PAUPER",
+            "draftCurrent", "Mi. liga"};
+        final String[] myDecks = {"decks/commander/a.dck", "a"};
+        final File root = folder(tmp, myDecks, mine, new String[] {
+            "draft.Nueva.losses", "9", "draft.Nueva.arena", "true", "tournamentCurrent", "Torneo 9"});
+        final File want = folder(tmp, join(myDecks, new String[] {"decks/commander/b.dck", "b"}), mine, nueva, dots, torneo,
+                new String[] {"tournamentCurrent", "Torneo 1"});
+        for (final File f : new File[] {root, want}) {
+            event(f, "draft/Mi. liga", "Mi. liga", 3, "mia");
+            event(f, "draft/Con otro nombre", "Repetida", 2, "mia");
+            event(f, "tournament/Torneo 2", "Mi mazo", 3, "mia");
+            new File(f, "decks/draft/Vacia").mkdir();
+            write(f, "decks/draft/Sin mazo/ai-1.dck", "mia");
+        }
+        for (final String kind : new String[] {"draft/Nueva", "draft/Liga 1.5.wins", "draft/Vacia", "sealed/Mi. liga"}) {
+            event(want, kind, kind.substring(kind.indexOf('/') + 1), 7, "suya");
+        }
+        event(want, "draft/Que  si", "Que? / si", 7, "suya");
+        event(want, "tournament/Torneo 1", "Su mazo", 3, "suya");
+
+        final Map<String, String> before = tree(root, "decks/draft/Mi. liga");
+        merged("cada draft, sellado y torneo del zip entra entero, o si ya lo tiene no entra nada", NeoBackup.Mode.ADD,
+                root, theirs, want);
+        final Properties p = readProps(root, SETTINGS);
+        check(before.equals(tree(root, "decks/draft/Mi. liga")) && p.getProperty("draft.Mi. liga.wins") == null,
+                "con dos drafts que se llaman igual se queda el suyo, sin rivales ni resultados del otro",
+                "ha mezclado dos drafts que se llaman igual: " + tree(root, "decks/draft/Mi. liga") + " " + p);
+        check("5".equals(p.getProperty("draft.Repetida.wins")) && !new File(root, "decks/draft/Repetida").exists(),
+                "tambien si el suyo esta en una carpeta con otro nombre: las claves van por el nombre",
+                "le ha cambiado los resultados a un draft suyo: " + p);
+        check("3".equals(p.getProperty("draft.Nueva.wins")) && p.getProperty("draft.Nueva.losses") == null,
+                "el que entra trae sus resultados, sin restos de uno que borro y se llamaba igual",
+                "un draft nuevo tiene resultados de otro: " + p);
+        check("Torneo 1".equals(p.getProperty("tournamentCurrent")) && "Mi. liga".equals(p.getProperty("draftCurrent")),
+                "un torneo que entra se puede seguir, y el draft que tenia a medias sigue siendo ese",
+                "no se sabe cual era la partida a medias: " + p);
+
+        final Map<String, String> all = tree(root, "decks", "preferences");
+        importar(root, zip(new File(tmp, "sin-ajustes.zip"), NeoBackup.MANIFEST, OLD_MANIFEST,
+                "data/decks/draft/Mi. liga/human.dck", "suya", "data/decks/draft/Mi. liga/ai-4.dck", "suya"), NeoBackup.Mode.ADD);
+        check(all.equals(tree(root, "decks", "preferences")), "sin ajustes en el zip tampoco mezcla los rivales",
+                "un zip sin ajustes mezcla los rivales de dos drafts: " + tree(root, "decks/draft/Mi. liga"));
+
+        final File replaced = folder(tmp, myDecks, mine, new String[] {"tournament.Torneo 9.roundCount", "2",
+            "sealed.Suyo.wins", "1", "sealedCurrent", "Suyo", "season.s1.spec", "all", "seasons", "s1", "seasons.made", "4"});
+        event(replaced, "draft/Mi. liga", "Mi. liga", 3, "mia");
+        event(replaced, "sealed/Suyo", "Suyo", 3, "mia");
+        final Properties asInZip = readProps(theirs, SETTINGS);
+        asInZip.remove("draft.Borrada.wins"); // no tiene carpeta: son restos
+        importar(replaced, new File(theirs.getPath() + ".zip"), NeoBackup.Mode.REPLACE);
+        check(asInZip.equals(readProps(replaced, SETTINGS)) && tree(theirs, "decks").equals(tree(replaced, "decks")),
+                "Reemplazar deja los drafts, los sellados y los torneos del zip, y ninguno de los suyos",
+                "Reemplazar mezcla partidas: " + readProps(replaced, SETTINGS) + " y no " + asInZip);
+    }
+
+    private static void seasons(final File tmp) throws IOException {
+        final String two = "Dos, el 2\u00ba";
+        final String[] mine = {"seasons", "s9", "season.s9.spec", "all", "season.s9.number", "5", "season.s9.events", "Perdida,Otra",
+            "season.s9.d0.you", "WW", "season.s9.d0.power", "1,2", "draft.Otra.season", "s9"};
+        final String[] s1 = {"season.s1.number", "1", "season.s1.total", "3", "season.s1.spec", "set:KTK", "season.s1.product", "Khans",
+            "season.s1.seats", "1;2", "season.s1.events", "Uno," + java.net.URLEncoder.encode(two, "UTF-8") + ",Borrada",
+            "season.s1.d0.power", "1.5,2", "season.s1.d0.you", "WL", "season.s1.d2.you", "L",
+            "draft.Uno.season", "s1", "draft.Uno.wins", "1", "draft." + two + ".season", "s1"};
+        final String[] s2 = {"season.s2.spec", "all", "season.s2.events", "Tres,La+tengo", "season.s2.d0.you", "W"};
+        final File root = folder(tmp, new String[0], mine, new String[] {"seasons.made", "5"});
+        final File theirs = folder(tmp, new String[0], s1, s2, new String[] {"seasons", "s1,s2,s9", "seasons.made", "7",
+            "draft.Tres.season", "s2", "draft.Tres.wins", "1", "draft.La tengo.season", "s2",
+            "season.s9.spec", "all", "season.s9.number", "5", "season.s9.events", "Perdida", "season.s9.d0.you", "L",
+            "draft.Perdida.season", "s9"});
+        final File want = folder(tmp, new String[0], mine, s1, new String[] {"seasons", "s9,s1", "seasons.made", "7",
+            "draft.Tres.wins", "1", "draft.Perdida.season", "s9"});
+        for (final File f : new File[] {root, want}) {
+            event(f, "draft/La tengo", "La tengo", 3, "mia");
+            event(f, "draft/Otra", "Otra", 2, "mia");
+        }
+        for (final String name : new String[] {"Uno", two, "Tres", "La tengo", "Perdida"}) {
+            event(theirs, "draft/" + name, name, 3, "suya");
+            if (!name.equals("La tengo")) {
+                event(want, "draft/" + name, name, 3, "suya");
+            }
+        }
+        merged("una temporada entra si entran todos sus drafts, o ya no existian", NeoBackup.Mode.ADD, root, theirs, want);
+        final Properties p = readProps(root, SETTINGS);
+        check("s9,s1".equals(p.getProperty("seasons")) && "s1".equals(p.getProperty("draft." + two + ".season"))
+                        && "WL".equals(p.getProperty("season.s1.d0.you")),
+                "queda en la lista, completa y con sus drafts, tambien con uno borrado hace tiempo",
+                "una temporada nueva no ha entrado bien: " + p);
+        check(p.getProperty("season.s2.spec") == null && p.getProperty("draft.Tres.season") == null
+                        && "1".equals(p.getProperty("draft.Tres.wins")),
+                "si ya tiene uno de sus drafts no entra, y ningun draft se queda apuntando a ella",
+                "ha entrado una temporada con un draft que no es el suyo: " + p);
+        check("WW".equals(p.getProperty("season.s9.d0.you")) && "s9".equals(p.getProperty("draft.Perdida.season")),
+                "la suya no cambia, y si recupera un draft que ella tenia apuntado sigue siendo de ella",
+                "le ha cambiado su temporada: " + p);
+
+        final File replaced = folder(tmp, new String[] {"decks/a.dck", "a"}, mine, new String[] {"seasons.made", "12",
+            "season.s9.d1.you", "L"});
+        importar(replaced, new File(theirs.getPath() + ".zip"), NeoBackup.Mode.REPLACE);
+        check(readProps(theirs, SETTINGS).equals(readProps(replaced, SETTINGS)),
+                "Reemplazar deja las temporadas como en el zip",
+                "Reemplazar mezcla temporadas: " + readProps(replaced, SETTINGS));
+    }
+
+    private static void withoutDecks(final File tmp) throws IOException {
+        final String[] mine = {"draft.Mia.wins", "4", "draft.Mia.season", "s1", "draftCurrent", "Mia", "seasons", "s1", "seasons.made", "1",
+            "season.s1.spec", "all", "season.s1.events", "Mia", "tournament.Torneo 1.format", "PAUPER"};
+        final String[] theirs = {"draft.Mia.wins", "1", "draft.Mia.arena", "true", "draft.Suya.wins", "2", "draftCurrent", "Suya",
+            "seasons", "s2", "seasons.made", "8", "season.s2.spec", "all", "tournament.Torneo 1.pending", "0", "pref", "1"};
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            final File root = folder(tmp, new String[0], mine);
+            final File want = folder(tmp, new String[0], mine, new String[] {"pref", "1"});
+            event(root, "draft/Mia", "Mia", 3, "mia");
+            event(want, "draft/Mia", "Mia", 3, "mia");
+            merged("un zip con ajustes y sin mazos no toca los resultados de sus drafts ni sus temporadas", mode,
+                    root, folder(tmp, new String[0], theirs), want);
+        }
+    }
+
+    /** Importa la copia de {@code theirs}, hecha con Exportar, y compara todos los ajustes y todos los mazos. */
+    private static void merged(final String what, final NeoBackup.Mode mode, final File mine, final File theirs,
+                               final File want) throws IOException {
+        final File zip = new File(theirs.getPath() + ".zip");
+        NeoBackup.export(places(theirs), zip, true, "1", "linux");
+        final Properties r = importar(mine, zip, mode);
+        final Properties p = readProps(mine, SETTINGS);
+        check(r.getProperty("error") == null && readProps(want, SETTINGS).equals(p)
+                        && tree(want, "decks").equals(tree(mine, "decks")),
+                mode + ": " + what,
+                mode + ": no se cumple que " + what + ": " + r + " " + p + " y no " + readProps(want, SETTINGS) + " "
+                        + tree(mine, "decks"));
+    }
+
+    private static int folders;
+
+    /** Una carpeta de datos con esos mazos y esos ajustes; si uno se repite, vale el ultimo. */
+    private static File folder(final File tmp, final String[] decks, final String[]... settings) throws IOException {
+        final File root = new File(tmp, "bloque-" + ++folders);
+        new File(root, "decks").mkdirs();
+        for (int i = 0; i + 1 < decks.length; i += 2) {
+            write(root, decks[i], decks[i + 1]);
+        }
+        String[] all = {};
+        for (final String[] s : settings) {
+            all = join(all, s);
+        }
+        writeProps(root, SETTINGS, all);
+        return root;
+    }
+
+    /** Un draft, un sellado o un torneo como los guarda el motor: su mazo y los de los rivales. */
+    private static void event(final File root, final String folder, final String name, final int rivals, final String card)
+            throws IOException {
+        final String dir = "decks/" + folder + "/";
+        // Como si lo hubiera tocado a mano: el motor lo lee igual.
+        final String head = name.contains("?") ? "# Name=no\r\n[metadata]\r\n#Name=no\r\n name = " : "[metadata]\nName=";
+        write(root, dir + "human.dck", head + name + "\r\n[Main]\n1 " + card + "\nName=no\n");
+        for (int i = 1; i <= rivals; i++) {
+            write(root, dir + "ai-" + i + ".dck", "[metadata]\nName=AI " + i + "\n[Main]\n1 " + card + "\n");
+        }
+    }
+
+    private static String[] join(final String[] a, final String[] b) {
+        final String[] out = java.util.Arrays.copyOf(a, a.length + b.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
     }
 
     // ------------------------------------------------------------------

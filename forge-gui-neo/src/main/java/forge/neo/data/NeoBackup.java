@@ -2,6 +2,8 @@ package forge.neo.data;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -22,6 +24,7 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -541,6 +544,8 @@ public final class NeoBackup {
         final Work w = new Work();
         final Set<File> created = new LinkedHashSet<>();
         try (ZipFile z = new ZipFile(zip)) {
+            // Por su nombre con "/": hay que verlos todos antes de decidir ninguno.
+            final Map<String, ZipEntry> entries = new LinkedHashMap<>();
             final java.util.Enumeration<? extends ZipEntry> all = z.entries();
             while (all.hasMoreElements()) {
                 final ZipEntry e = all.nextElement();
@@ -550,20 +555,27 @@ public final class NeoBackup {
                 if (CONTROL.matcher(name).find() && !name.endsWith("/Icon\r")) {
                     throw new Refused("damaged-backup: " + CONTROL.matcher(name).replaceAll("?"));
                 }
-                final File dest = e.isDirectory() ? null : destination(places, name);
-                if (dest == null) {
+                if (!e.isDirectory() && destination(places, name) != null) {
+                    entries.put(normal(name), e);
+                    w.groups.add(groupOf(name));
+                }
+            }
+            final ZipEntry settings = entries.remove(DATA + Group.SETTINGS.paths.get(0));
+            final Properties mine = settings == null ? null : currentSettings(places.root);
+            final Properties theirs = settings == null ? null : settingsIn(z, settings);
+            final ImportBlocks blocks = new ImportBlocks(places.root, mode, z, entries, mine, theirs);
+            if (settings != null) {
+                w.settings = mergeSettings(mine, theirs, mode, blocks);
+            }
+            for (final Map.Entry<String, ZipEntry> e : entries.entrySet()) {
+                final String name = e.getValue().getName();
+                final File dest = destination(places, name);
+                if (mode == Mode.ADD && (blocks.skips(e.getKey()) || ImportJournal.exists(dest))) {
+                    w.kept++;
                     continue;
                 }
-                final Group g = groupOf(name);
-                w.groups.add(g);
-                if (g == Group.SETTINGS) {
-                    w.settings = mergeSettings(z, e, places.root, mode);
-                } else if (mode == Mode.REPLACE) {
-                    w.files.put(name, dest);
-                } else if (ImportJournal.exists(dest)) {
-                    w.kept++;
-                } else {
-                    w.files.put(name, dest);
+                w.files.put(name, dest);
+                if (mode == Mode.ADD) {
                     created.add(dest);
                 }
             }
@@ -725,7 +737,7 @@ public final class NeoBackup {
      * con letra de unidad o con algun ".." por el medio. Va ANTES de mirar el
      * grupo: "neo/avatars/../otra-cosa" empieza como uno y no lo es.
      */
-    private static String normal(final String name) {
+    static String normal(final String name) {
         final String n = name.replace('\\', '/');
         for (final String part : n.split("/", -1)) {
             // Windows quita los puntos y los espacios del final: ".. " tambien sube.
@@ -762,24 +774,42 @@ public final class NeoBackup {
      * tienes; con REPLACE, todas. Las del dispositivo ({@link #DEVICE_KEYS})
      * no entran NUNCA: con ADD tambien, porque un movil que no tenia "language"
      * (usaba el del sistema) se quedaba con el idioma del PC (probado en el
-     * emulador, 30-09-2026).
+     * emulador, 30-09-2026). Las de una partida (una run, un draft, una
+     * temporada), todas o ninguna: {@link ImportBlocks}.
      */
-    private static Properties mergeSettings(final ZipFile z, final ZipEntry e, final File root, final Mode mode)
-            throws IOException {
-        // Por bytes, como los guarda NeoSettings (ISO-8859-1 con escapes). Con un
-        // Reader UTF-8 "Evasion" con acento salia rota, tambien en el nombre de la
-        // clave, y el draft o el torneo con ese nombre no se encontraba (26-12-2026).
-        final Properties incoming = new Properties();
-        try (InputStream in = z.getInputStream(e)) {
-            incoming.load(in);
-        }
-        final Properties merged = currentSettings(root);
-        for (final String k : incoming.stringPropertyNames()) {
-            if (!DEVICE_KEYS.contains(k) && (mode == Mode.REPLACE || merged.getProperty(k) == null)) {
-                merged.setProperty(k, incoming.getProperty(k));
+    private static Properties mergeSettings(final Properties mine, final Properties theirs, final Mode mode,
+                                            final ImportBlocks blocks) {
+        final Properties merged = new Properties();
+        merged.putAll(mine);
+        for (final String k : theirs.stringPropertyNames()) {
+            if (!DEVICE_KEYS.contains(k) && !ImportBlocks.owns(k)
+                    && (mode == Mode.REPLACE || merged.getProperty(k) == null)) {
+                merged.setProperty(k, theirs.getProperty(k));
             }
         }
+        blocks.merge(merged);
         return merged;
+    }
+
+    /**
+     * Los del zip. Por bytes, como los guarda NeoSettings (ISO-8859-1 con
+     * escapes). Con un Reader UTF-8 "Evasion" con acento salia rota, tambien en
+     * el nombre de la clave, y el draft o el torneo con ese nombre no se
+     * encontraba (26-12-2026).
+     */
+    private static Properties settingsIn(final ZipFile z, final ZipEntry e) throws IOException {
+        final Properties p = new Properties();
+        p.load(new ByteArrayInputStream(read(z, e)));
+        return p;
+    }
+
+    /** Un fichero pequenyo del zip, a la memoria. */
+    static byte[] read(final ZipFile z, final ZipEntry e) throws IOException {
+        final ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (InputStream in = z.getInputStream(e)) {
+            copy(in, out);
+        }
+        return out.toByteArray();
     }
 
     /** Los del jugador, leidos como al arrancar: si falta el fichero, los de la copia. */
