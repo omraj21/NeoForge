@@ -5,6 +5,7 @@ import forge.neo.match.NeoFormat;
 import forge.neo.match.NeoGame;
 import forge.neo.match.NeoMatchUI;
 import forge.neo.match.TableBinder;
+import forge.neo.ui.TableScreen;
 import javafx.application.Platform;
 
 /**
@@ -155,6 +156,9 @@ final class NeoAppTournament {
         final NeoFormat format = tournament.getFormat();
         app.lastFormat = format;
         app.lastOpponentDecks = java.util.List.of(rival);
+        // Mesa NUEVA, por lo mismo que en el draft (NeoAppDraft.playEventMatch).
+        app.table = new TableScreen(app.cardWidth, app.sideWidth);
+        app.table.getDetailPanel().setTextZoom(NeoSettings.getDouble(NeoSettings.TEXT_ZOOM, 1.15));
         app.showTable();
 
         final TableBinder liveBinder = new TableBinder(app.table);
@@ -236,6 +240,9 @@ final class NeoAppTournament {
         final NeoFormat format = tournament.getFormat();
         app.lastFormat = format;
         app.lastOpponentDecks = java.util.List.of(deckB);
+        // Mesa NUEVA, como en la tuya.
+        app.table = new TableScreen(app.cardWidth, app.sideWidth);
+        app.table.getDetailPanel().setTextZoom(NeoSettings.getDouble(NeoSettings.TEXT_ZOOM, 1.15));
         app.showTable();
 
         final TableBinder liveBinder = new TableBinder(app.table);

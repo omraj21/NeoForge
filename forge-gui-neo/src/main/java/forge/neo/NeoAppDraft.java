@@ -8,6 +8,7 @@ import forge.neo.match.TableBinder;
 import forge.neo.ui.DeckBuilderScreen;
 import forge.neo.ui.DraftRunScreen;
 import forge.neo.ui.DraftScreen;
+import forge.neo.ui.TableScreen;
 import forge.neo.ui.TextDialog;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -606,6 +607,11 @@ final class NeoAppDraft {
                 ? NeoFormat.SELLADO : NeoFormat.DRAFT;
         app.lastFormat = format;
         app.lastOpponentDecks = rivals;
+        // Mesa NUEVA, como en los demas modos. La de antes la puede tener todavia
+        // un motor que no llego a cerrar: con showTable() a secas, su pregunta o
+        // su aviso salian encima de esta partida (26-12-2026).
+        app.table = new TableScreen(app.cardWidth, app.sideWidth);
+        app.table.getDetailPanel().setTextZoom(NeoSettings.getDouble(NeoSettings.TEXT_ZOOM, 1.15));
         app.showTable();
 
         final TableBinder liveBinder = new TableBinder(app.table);
