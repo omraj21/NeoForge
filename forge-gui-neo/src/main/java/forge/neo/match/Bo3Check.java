@@ -34,9 +34,24 @@ public final class Bo3Check {
                 final NeoGame.Result bo3 = play(std, NeoFormat.ESTANDAR, 3);
                 bad += check(bo3 != null && bo3.matchWinner != null && bo3.games >= 2,
                         "Estandar al mejor de 3: " + describe(bo3));
-                final NeoGame.Result bo1 = play(std, NeoFormat.ESTANDAR, 1);
+                // Como si la partida anterior hubiera acabado con las dos preguntas puestas:
+                // sin quitarlas al empezar no volverian a salir en todo el partido (26-12-2026).
+                final java.util.concurrent.atomic.AtomicReference<NeoMatchUI> ui = new java.util.concurrent.atomic.AtomicReference<>();
+                NeoGame.onUiForTest = u -> {
+                    u.commanderReturnUp.set(true);
+                    u.topOrBottomUp.set(true);
+                    ui.set(u);
+                };
+                final NeoGame.Result bo1;
+                try {
+                    bo1 = play(std, NeoFormat.ESTANDAR, 1);
+                } finally {
+                    NeoGame.onUiForTest = null;
+                }
                 bad += check(bo1 != null && bo1.games == 1,
                         "Estandar a una partida: " + describe(bo1));
+                bad += check(ui.get() != null && !ui.get().commanderReturnUp.get() && !ui.get().topOrBottomUp.get(),
+                        "Cada partida empieza sin preguntas de la anterior (comandante, arriba o abajo)");
             }
 
             // Rendir SOLO la primera partida (la pausa, Discord 03-11-2026):
