@@ -5022,11 +5022,9 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         // Un mazo importado desde el selector que no se puede guardar tal cual
         // (cartas que no valen): al constructor, con la lista dentro y sin guardar.
         // Un enlace puede tardar y el jugador estar ya en otra pantalla, hasta en
-        // una partida: no se le saca de ahi, espera a que vuelva (26-12-2026). Se
-        // compara con ESTA pantalla y no con el campo home, que cambia al salir.
-        final HomeScreen from = home;
+        // una partida: no se le saca de ahi, espera a que vuelva (26-12-2026).
         home.setOnEditImported(editor -> {
-            if (scene.getRoot() != from && settingsUnder != from) {
+            if (!isHomeShown(format)) {
                 lateImports.computeIfAbsent(format, f -> new java.util.ArrayDeque<>()).add(editor);
                 return;
             }
@@ -5057,6 +5055,17 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      */
     private final java.util.Map<NeoFormat, java.util.Queue<forge.neo.deck.DeckEditor>> lateImports =
             new java.util.EnumMap<>(NeoFormat.class);
+
+    /**
+     * Si lo que se ve es el selector de ese formato, con los ajustes encima o sin
+     * ellos. Vale cualquiera, no solo el que empezo la importacion: se rehace al
+     * volver a el y, sin salir, cuando la ventana cambia de tamanyo o de monitor
+     * ({@link #remeasure}, 26-12-2026).
+     */
+    private boolean isHomeShown(final NeoFormat format) {
+        return home != null && lastFormat == format
+                && (scene.getRoot() == home || settingsUnder == home);
+    }
 
     /** El constructor con un mazo importado que hay que arreglar, y el aviso de por que. */
     private void showImported(final NeoFormat format, final forge.neo.deck.DeckEditor editor) {

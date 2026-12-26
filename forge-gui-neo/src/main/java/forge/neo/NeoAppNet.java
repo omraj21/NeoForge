@@ -211,6 +211,9 @@ final class NeoAppNet {
         if (screen == null || screen.getDraftSource() == null) {
             return;
         }
+        // Ni el draft ni el pool los abre el jugador: con los ajustes puestos, el
+        // siguiente Escape devolvia la pantalla de antes (26-12-2026).
+        app.hideMenuSettings();
         final forge.neo.ui.DraftScreen picks = new forge.neo.ui.DraftScreen(
                 screen.getDraftSource(), app.cardWidth,
                 // Terminar NO lo decide la pantalla: lo decide el pool que
@@ -345,6 +348,7 @@ final class NeoAppNet {
         if (pool == null) {
             return;
         }
+        app.hideMenuSettings();
         final forge.neo.draft.NetPoolContext context =
                 new forge.neo.draft.NetPoolContext(pool, sealed);
         // Sobre una COPIA, como en todo el editor: salir sin guardar tiene que
