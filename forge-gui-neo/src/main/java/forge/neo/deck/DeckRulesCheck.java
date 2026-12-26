@@ -47,6 +47,7 @@ public final class DeckRulesCheck {
         deckProblemsAreTranslated();
         changingCommanderFindsIllegalCards();
         searchIsFastEnough();
+        wideSearchIsTimed();
         fineFiltersNarrow();
         rulesTextSearchFinds();
         deckStatsAddUp();
@@ -1005,6 +1006,40 @@ public final class DeckRulesCheck {
         check("Las ediciones de UNA carta se encuentran", printings > 1);
         if (ms >= 50) {
             System.out.printf("  [AVISO] Las ediciones de UNA carta tardan %d ms (en un PC normal, menos de 50)%n", ms);
+        }
+    }
+
+    /**
+     * Lo que cuesta la busqueda ANCHA: todo Magic, sin texto y con los nombres
+     * traducidos, que es ordenar treinta y tantas mil cartas (26-12-2026).
+     *
+     * <p>Las de {@link #searchIsFastEnough} no lo ven: son legales y estrechas,
+     * y se quedan en unos cientos. Solo se ensenya: el tiempo es de la maquina.
+     */
+    private static void wideSearchIsTimed() {
+        final DeckEditor editor = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
+        inCardLanguage("es-ES", () -> {
+            editor.search("", false, null, 60);
+            long best = Long.MAX_VALUE;
+            for (int i = 0; i < 3; i++) {
+                final long t0 = System.nanoTime();
+                editor.search("", false, null, 60);
+                best = Math.min(best, System.nanoTime() - t0);
+            }
+            System.out.printf("       busqueda amplia: %d ms%n", best / 1_000_000);
+        });
+    }
+
+    /** Con los nombres de carta en ese idioma; al salir vuelve el que hubiera, que es de todo el motor. */
+    private static void inCardLanguage(final String language, final Runnable body) {
+        final String before = forge.util.CardTranslation.getLanguageSelected();
+        try {
+            forge.util.CardTranslation.preloadTranslation(language,
+                    forge.localinstance.properties.ForgeConstants.LANG_DIR);
+            body.run();
+        } finally {
+            forge.util.CardTranslation.preloadTranslation(before,
+                    forge.localinstance.properties.ForgeConstants.LANG_DIR);
         }
     }
 
