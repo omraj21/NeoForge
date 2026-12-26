@@ -113,6 +113,7 @@ public final class QuestCheck {
         ok &= checkNewestFirst();
         ok &= checkDuelAfterTravel();
         ok &= checkLowLife();
+        ok &= checkLeftBeforeStart();
         ok &= checkRivalSets();
         ok &= checkRivalSetsEveryDuel();
         ok &= checkRivalBanned();
@@ -3775,6 +3776,28 @@ public final class QuestCheck {
                 NeoQuest.delete(name);
             }
         }
+        return ok;
+    }
+
+    /**
+     * Irse mientras se prepara el duelo (26-12-2026): el match que recibe el
+     * motor no arranca. Sin eso, la partida empezaba igual detras del menu.
+     */
+    private static boolean checkLeftBeforeStart() {
+        System.out.println("  --- Irse mientras se prepara el duelo ---");
+        final forge.gamemodes.match.HostedMatch match =
+                QuestLowLife.replace(new forge.gamemodes.match.HostedMatch(), null, () -> true);
+        String broke = null;
+        try {
+            // Sin reglas ni asientos: si arrancara de verdad, el motor fallaria aqui.
+            match.startMatch((forge.game.GameRules) null, null, null,
+                    (java.util.Map<forge.game.player.RegisteredPlayer, forge.gui.interfaces.IGuiGame>) null, null);
+        } catch (final RuntimeException e) {
+            broke = e.toString();
+        }
+        final boolean ok = broke == null && match.getGame() == null;
+        System.out.printf(Locale.ROOT, "  [%s] un duelo que se deja antes de empezar no arranca%s%n",
+                ok ? "OK " : "MAL", broke == null ? "" : ": " + broke);
         return ok;
     }
 

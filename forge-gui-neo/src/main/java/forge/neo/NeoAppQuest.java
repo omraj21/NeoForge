@@ -1089,6 +1089,9 @@ final class NeoAppQuest {
             } finally {
                 final forge.neo.quest.NeoQuestMatch.Outcome got = outcome;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(liveBinder)) {
+                        return;
+                    }
                     app.binder = null;
                     // "Reiniciar" del menu de pausa vuelve a jugar ESTE duelo.
                     // Antes se ignoraba y te devolvia al cuartel, igual que
@@ -1110,6 +1113,10 @@ final class NeoAppQuest {
             }
         }, "Game-neo-quest");
         engine.setDaemon(true);
+        // Dejada a la fuerza no se anota nada, pero al hilo que espera hay que
+        // soltarlo SIEMPRE, tambien si el duelo no llego a empezar: no lo hace
+        // nadie mas, y su finally le devuelve el mazo al rival (26-12-2026).
+        liveBinder.setOnAbandoned(why -> engine.interrupt());
         engine.start();
     }
 
