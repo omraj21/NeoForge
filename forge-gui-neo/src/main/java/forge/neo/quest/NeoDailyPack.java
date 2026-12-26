@@ -13,6 +13,7 @@ import forge.card.CardEdition;
 import forge.item.BoosterPack;
 import forge.localinstance.properties.ForgeConstants;
 import forge.neo.ascent.AscentSeed;
+import forge.neo.data.SafeFiles;
 
 /**
  * <b>El sobre del dia</b> de la Quest (14-10-2026, Ana: <i>"un sobre diario
@@ -235,8 +236,7 @@ public final class NeoDailyPack {
 
     private static void write(final String questName, final long day, final String code) {
         try {
-            Files.write(fileOf(questName).toPath(),
-                    (day + "\n" + code + "\n").getBytes(StandardCharsets.UTF_8));
+            SafeFiles.write(fileOf(questName), (day + "\n" + code + "\n").getBytes(StandardCharsets.UTF_8));
         } catch (final java.io.IOException | RuntimeException e) {
             System.out.println("[sobre del dia] no se ha podido apuntar: " + e);
         }

@@ -22,6 +22,7 @@ env:
     portablecheck backupcheck updatecheck imagecheck shortcutcheck damagecheck
     questprefscheck banlistcheck combatcheck langcheck commandercheck
     librarycheck manacheck cantplaycheck packcheck deckcheck tournamentcheck
+    safefilescheck
 
 jobs:
   checks:

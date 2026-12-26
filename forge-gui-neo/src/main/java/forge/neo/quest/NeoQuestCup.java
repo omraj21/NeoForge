@@ -20,6 +20,7 @@ import forge.gamemodes.quest.QuestEventDuel;
 import forge.item.PaperCard;
 import forge.localinstance.properties.ForgeConstants;
 import forge.model.FModel;
+import forge.neo.data.SafeFiles;
 import forge.util.MyRandom;
 
 /**
@@ -1091,7 +1092,7 @@ public final class NeoQuestCup {
             sb.append('W').append(String.join(",", parts)).append('\n');
         }
         try {
-            Files.write(fileOf(cupQuest).toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
+            SafeFiles.write(fileOf(cupQuest), sb.toString().getBytes(StandardCharsets.UTF_8));
         } catch (final java.io.IOException | RuntimeException e) {
             System.out.println("[torneo] no se ha podido guardar: " + e);
         }

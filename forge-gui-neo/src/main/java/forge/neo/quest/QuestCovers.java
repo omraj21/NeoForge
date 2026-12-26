@@ -3,9 +3,8 @@ package forge.neo.quest;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.io.OutputStreamWriter;
 import java.io.Reader;
-import java.io.Writer;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
@@ -15,6 +14,7 @@ import forge.deck.Deck;
 import forge.gamemodes.quest.QuestController;
 import forge.localinstance.properties.ForgeConstants;
 import forge.model.FModel;
+import forge.neo.data.SafeFiles;
 
 /**
  * <b>La portada de los mazos de la Quest, que Forge no guarda</b> (Discord,
@@ -73,9 +73,9 @@ public final class QuestCovers {
                 Files.deleteIfExists(f.toPath());
                 return;
             }
-            try (Writer w = new OutputStreamWriter(Files.newOutputStream(f.toPath()), StandardCharsets.UTF_8)) {
-                out.store(w, "NeoForge: deck covers of this Quest (Forge's .dat does not keep them)");
-            }
+            final StringWriter w = new StringWriter();
+            out.store(w, "NeoForge: deck covers of this Quest (Forge's .dat does not keep them)");
+            SafeFiles.write(f, w.toString().getBytes(StandardCharsets.UTF_8));
         } catch (final IOException | RuntimeException e) {
             // Es un adorno: no puede tumbar el guardado de la Quest.
             System.out.println("[quest] no se han podido apuntar las portadas: " + e);

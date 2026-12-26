@@ -1,15 +1,20 @@
 package forge.neo;
 
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 
 import forge.localinstance.properties.ForgeConstants;
 import forge.localinstance.properties.ForgePreferences;
 import forge.localinstance.properties.ForgePreferences.FPref;
 import forge.model.FModel;
+import forge.neo.data.SafeFiles;
 
 /**
  * Ajustes de la interfaz Neo.
@@ -1463,6 +1468,10 @@ public final class NeoSettings {
 
     private static final Properties PROPS = new Properties();
     private static boolean loaded;
+    /** Si la copia {@link #backup()} ya es de esta sesion: con una basta. */
+    private static boolean backedUp;
+    /** Lo que no se ha podido leer y sigue en su sitio. Ver {@link #setAside()}. */
+    private static final List<File> UNREAD = new ArrayList<>();
 
     /**
      * Donde vive nuestro fichero de ajustes.
@@ -1485,6 +1494,15 @@ public final class NeoSettings {
             return new File(forced);
         }
         return new File(ForgeConstants.USER_PREFS_DIR, "neo.properties");
+    }
+
+    /**
+     * Los ajustes de la sesion anterior (26-12-2026). Aqui no hay solo ajustes:
+     * van la run del Ascenso, los drafts y las temporadas, y si el fichero se
+     * estropea es lo que queda.
+     */
+    private static File backup() {
+        return new File(file().getPath() + ".bak");
     }
 
     /** La ruta, para poder pasarsela a otro proceso. Ver {@link #file()}. */
@@ -1511,10 +1529,13 @@ public final class NeoSettings {
      * <p>Es la forma honesta de saber si alguien ha abierto esto antes. Lo usa
      * el tutorial para decidir si se pone delante del menu: a quien lleva
      * jugando meses no se le puede recibir con un tutorial solo porque hayamos
-     * anyadido la marca hoy.
+     * anyadido la marca hoy. Tampoco a quien se le ha estropeado el fichero: la
+     * copia y lo apartado cuentan.
      */
     public static boolean exists() {
-        return file().exists();
+        final File f = file();
+        final String[] ours = f.getAbsoluteFile().getParentFile().list((dir, name) -> name.startsWith(f.getName()));
+        return f.exists() || (ours != null && ours.length > 0);
     }
 
     private static synchronized void load() {
@@ -1522,30 +1543,86 @@ public final class NeoSettings {
             return;
         }
         loaded = true;
-        final File f = file();
-        if (!f.exists()) {
-            return;
+        backedUp = false;
+        UNREAD.clear();
+        final File main = file();
+        for (final File f : new File[] {main, backup()}) {
+            if (!f.exists()) {
+                continue;
+            }
+            try {
+                PROPS.putAll(SafeFiles.load(f));
+                if (f != main) {
+                    System.err.println("[neo] los ajustes se han leido de la copia: " + f);
+                }
+                break;
+            } catch (final IOException e) {
+                // Unos ajustes ilegibles no son motivo para no arrancar.
+                System.err.println("[neo] no se han podido leer los ajustes: " + e.getMessage());
+                UNREAD.add(f);
+            }
         }
-        try (FileInputStream in = new FileInputStream(f)) {
-            PROPS.load(in);
+        try {
+            setAside();
         } catch (final IOException e) {
-            // Unos ajustes ilegibles no son motivo para no arrancar.
-            System.err.println("[neo] no se han podido leer los ajustes: " + e.getMessage());
+            // Windows no deja mover un fichero que otro programa tiene abierto. Se
+            // vuelve a intentar al guardar.
+            System.err.println("[neo] no se han podido apartar los ajustes ilegibles: " + e.getMessage());
         }
     }
 
+    /**
+     * Aparta como {@code .broken-<fecha>} lo que no se ha podido leer. Antes el
+     * siguiente guardado escribia encima unos ajustes vacios, y ese fichero puede
+     * ser lo unico que quede del progreso del jugador: a mano se puede arreglar.
+     */
+    private static void setAside() throws IOException {
+        while (!UNREAD.isEmpty()) {
+            final File f = UNREAD.get(0);
+            if (f.exists()) {
+                final File aside = new File(f.getPath() + ".broken-"
+                        + new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date()));
+                Files.move(f.toPath(), aside.toPath());
+                System.err.println("[neo] los ajustes ilegibles quedan en " + aside);
+            }
+            UNREAD.remove(0);
+        }
+    }
+
+    /**
+     * Al volver ya esta en el disco: hay premios que se apuntan aqui para no
+     * darlos dos veces, asi que ni agrupar guardados ni dejarlos para luego.
+     */
     public static synchronized void save() {
+        load(); // sin haber leido, esto dejaria el fichero vacio
         final File f = file();
         try {
             final File dir = f.getParentFile();
             if (dir != null && !dir.exists() && !dir.mkdirs()) {
                 return;
             }
-            try (FileOutputStream out = new FileOutputStream(f)) {
-                PROPS.store(out, "NeoForge - ajustes de la interfaz Neo");
-            }
+            setAside();
+            renewBackup(f);
+            SafeFiles.store(PROPS, f, "NeoForge - ajustes de la interfaz Neo");
         } catch (final IOException e) {
             System.err.println("[neo] no se han podido guardar los ajustes: " + e.getMessage());
+        }
+    }
+
+    /**
+     * Pasa a la copia lo que hay en el fichero antes de cambiarlo, y solo si se
+     * lee: si no, lo roto pisaria la copia buena. Que falle no impide guardar.
+     */
+    private static void renewBackup(final File f) {
+        if (backedUp || !f.exists()) {
+            return;
+        }
+        try {
+            SafeFiles.load(f);
+            SafeFiles.write(backup(), Files.readAllBytes(f.toPath()));
+            backedUp = true;
+        } catch (final IOException e) {
+            System.err.println("[neo] no se ha podido hacer la copia de los ajustes: " + e.getMessage());
         }
     }
 

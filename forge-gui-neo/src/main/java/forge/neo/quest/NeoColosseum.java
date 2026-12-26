@@ -16,6 +16,7 @@ import forge.gamemodes.quest.QuestEventDifficulty;
 import forge.item.PaperCard;
 import forge.localinstance.properties.ForgeConstants;
 import forge.model.FModel;
+import forge.neo.data.SafeFiles;
 import forge.util.MyRandom;
 
 /**
@@ -222,7 +223,7 @@ public final class NeoColosseum {
         final String text = lineupKey + "\n" + names + "\n"
                 + (prizeEdition == null ? "" : prizeEdition.getCode()) + "\n";
         try {
-            Files.write(fileOf(NeoQuest.name()).toPath(), text.getBytes(StandardCharsets.UTF_8));
+            SafeFiles.write(fileOf(NeoQuest.name()), text.getBytes(StandardCharsets.UTF_8));
         } catch (final java.io.IOException | RuntimeException e) {
             // Sin guardar sigue funcionando: solo se volverian a sortear al reiniciar.
             System.out.println("[coliseo] no se han podido guardar los rivales: " + e);

@@ -3,7 +3,7 @@ package forge.neo.quest;
 import java.io.File;
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
+import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Properties;
@@ -12,6 +12,7 @@ import forge.card.CardEdition;
 import forge.item.PreconDeck;
 import forge.item.SealedProduct;
 import forge.localinstance.properties.ForgeConstants;
+import forge.neo.data.SafeFiles;
 
 /**
  * <b>Lo que ya has comprado en la tienda, y cuantas veces</b> (Discord,
@@ -55,8 +56,10 @@ public final class QuestPurchases {
         }
         final Properties p = load(questName);
         p.setProperty(key, Integer.toString(parse(p.getProperty(key)) + times));
-        try (Writer w = Files.newBufferedWriter(fileOf(questName).toPath(), StandardCharsets.UTF_8)) {
+        try {
+            final StringWriter w = new StringWriter();
             p.store(w, "Neo Forge: cuantas veces se ha comprado cada producto de la tienda");
+            SafeFiles.write(fileOf(questName), w.toString().getBytes(StandardCharsets.UTF_8));
         } catch (final IOException | RuntimeException e) {
             System.err.println("[quest] no se han podido guardar las compras: " + e);
         }
