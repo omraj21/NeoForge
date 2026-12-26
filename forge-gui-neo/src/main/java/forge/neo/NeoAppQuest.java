@@ -463,15 +463,9 @@ final class NeoAppQuest {
                     if (app.noRestartFor == liveBinder) {
                         app.noRestartFor = null;
                     }
-                    if (liveBinder.isAbandoned()) {
+                    if (app.leftBehind(liveBinder)) {
                         // Ya liquidada al abandonarla, y el jugador esta en otra
                         // pantalla (puede que en otra partida): no se le mueve.
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
                         return;
                     }
                     app.binder = null;
@@ -606,13 +600,7 @@ final class NeoAppQuest {
                     if (app.noRestartFor == liveBinder) {
                         app.noRestartFor = null;
                     }
-                    if (liveBinder.isAbandoned()) {
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
+                    if (app.leftBehind(liveBinder)) {
                         return;
                     }
                     app.binder = null;
@@ -654,13 +642,7 @@ final class NeoAppQuest {
                 e.printStackTrace();
             } finally {
                 Platform.runLater(() -> {
-                    if (liveBinder.isAbandoned()) {
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
+                    if (app.leftBehind(liveBinder)) {
                         return;
                     }
                     app.binder = null;
@@ -732,13 +714,7 @@ final class NeoAppQuest {
                     // Si se salio por la salida de emergencia, el jugador ya esta en
                     // otra pantalla (puede que en otra partida): ni se le mueve ni se
                     // apunta nada — la ronda se puede volver a jugar.
-                    if (app.abandonedBinder == liveBinder || liveBinder.isAbandoned()) {
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
+                    if (app.leftBehind(liveBinder)) {
                         return;
                     }
                     app.binder = null;
