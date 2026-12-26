@@ -52,6 +52,9 @@ import forge.util.MyRandom;
  *       {@link #win}, {@link #lose} o {@link #refund}. Hay varios caminos que
  *       pueden llegar a la vez (la partida que vuelve, la mesa que se abandona
  *       a la fuerza) y ninguno puede cobrar o devolver dos veces.</li>
+ *   <li><b>Cerrar el juego a media partida la devuelve</b> (26-12-2026): esta
+ *       tambien en disco ({@link #PAID}), y se liquida al volver a cargar la
+ *       Quest ({@link #settleInterrupted}).</li>
  * </ul>
  */
 public final class NeoColosseum {
@@ -69,6 +72,13 @@ public final class NeoColosseum {
 
     /** La entrada pagada y aun sin liquidar, o null. */
     private static Entry pending;
+
+    /**
+     * Y tambien en disco, junto a la Quest que la pago ({@code <nombre>.coliseo-pagado}):
+     * la entrada y los creditos que quedaron DESPUES de pagarla, uno por linea.
+     * {@code NeoQuest} lo mueve al renombrar la Quest y lo borra con ella.
+     */
+    static final String PAID = ".coliseo-pagado";
 
     private static final class Entry {
         final QuestController quest;
@@ -286,6 +296,7 @@ public final class NeoColosseum {
         lineup = null;
         lineupKey = null;
         prizeEdition = null;
+        pending = null;
     }
 
     /** Al borrar una Quest: sus rivales del Coliseo con ella. */
@@ -349,11 +360,73 @@ public final class NeoColosseum {
         }
         refund();
         final QuestController q = FModel.getQuest();
+        final String name = NeoQuest.name();
         final int fee = fee();
+        // Se apunta ANTES de cobrar: si el juego se cierra entre las dos cosas,
+        // los creditos no cuadran con lo apuntado y no se devuelve lo que no se cobro.
+        writePaid(name, fee, q.getAssets().getCredits() - fee);
         q.getAssets().subtractCredits(fee);
         q.save();
-        pending = new Entry(q, NeoQuest.name(), fee);
+        pending = new Entry(q, name, fee);
         return true;
+    }
+
+    private static File paidFileOf(final String questName) {
+        return new File(ForgeConstants.QUEST_SAVE_DIR, questName + PAID);
+    }
+
+    private static void writePaid(final String questName, final int fee, final long creditsLeft) {
+        try {
+            SafeFiles.write(paidFileOf(questName),
+                    (fee + "\n" + creditsLeft + "\n").getBytes(StandardCharsets.UTF_8));
+        } catch (final java.io.IOException | RuntimeException e) {
+            // Se juega igual: solo que cerrar el juego a media partida se la come.
+            System.out.println("[coliseo] no se ha podido apuntar la entrada: " + e);
+            forgetPaid(questName);
+        }
+    }
+
+    /**
+     * La entrada de esa Quest, olvidada en memoria y en disco: al liquidarla, y al
+     * crear o borrar una Quest (otra con el mismo nombre no puede heredarla). No va
+     * en {@link #deleteSaved} porque ganar lo llama antes de guardar el premio.
+     */
+    static synchronized void forgetPaid(final String questName) {
+        if (pending != null && pending.questName.equals(questName)) {
+            pending = null;
+        }
+        paidFileOf(questName).delete();
+    }
+
+    /**
+     * Al cargar una Quest: si el juego se cerro con una entrada sin liquidar, se
+     * devuelve, igual que una ronda del torneo se repite
+     * ({@link NeoQuestCup#settleInterrupted}).
+     *
+     * <p>Solo si los creditos son justo los que quedaron al pagarla. Si no, o no se
+     * llego a cobrar o ya se liquido, y lo apuntado sobra. Por eso no se puede
+     * devolver dos veces: en cuanto se guarda la primera, dejan de cuadrar.
+     */
+    static synchronized void settleInterrupted() {
+        final String name = NeoQuest.name();
+        final File paid = paidFileOf(name);
+        // Aun en memoria: la partida sigue, o la devolvera pay().
+        if (!paid.isFile() || pending != null && pending.questName.equals(name)) {
+            return;
+        }
+        try {
+            final List<String> lines = Files.readAllLines(paid.toPath(), StandardCharsets.UTF_8);
+            final int fee = Integer.parseInt(lines.get(0).trim());
+            final QuestController q = FModel.getQuest();
+            if (q.getAssets().getCredits() == Long.parseLong(lines.get(1).trim())) {
+                q.getAssets().addCredits(fee);
+                q.save();
+                System.out.println("[coliseo] el juego se cerro a media partida: entrada devuelta, " + fee);
+            }
+        } catch (final java.io.IOException | IndexOutOfBoundsException | NumberFormatException e) {
+            System.out.println("[coliseo] no se entiende la entrada apuntada: " + e);
+        }
+        forgetPaid(name);
     }
 
     /** Si hay una entrada pagada sin liquidar. */
@@ -363,7 +436,8 @@ public final class NeoColosseum {
 
     /**
      * Devuelve la entrada pendiente (la partida no ha llegado a jugarse, o el
-     * motor se ha roto) a la Quest que la pago. Los rivales se quedan.
+     * motor se ha roto) a la Quest que la pago: ahora, o al volver a cargarla si
+     * ya hay otra puesta. Los rivales se quedan.
      *
      * @return false si no habia nada pendiente
      */
@@ -373,8 +447,15 @@ public final class NeoColosseum {
             return false;
         }
         pending = null;
+        if (!e.questName.equals(NeoQuest.name())) {
+            // El motor solo tiene UNA Quest: se la llevaria la de ahora. La suya
+            // sigue apuntada en disco (settleInterrupted).
+            return true;
+        }
         e.quest.getAssets().addCredits(e.fee);
         e.quest.save();
+        // Despues de guardar: si el juego se cierra antes, se devuelve al cargar.
+        forgetPaid(e.questName);
         System.out.println("[coliseo] entrada devuelta: " + e.fee);
         return true;
     }
@@ -412,6 +493,7 @@ public final class NeoColosseum {
         NeoQuestTrophies.noteColosseumWin(e.questName);
         forgetLineup(e.questName);
         e.quest.save();
+        forgetPaid(e.questName);
         System.out.printf(java.util.Locale.ROOT, "[coliseo] ganado: %d creditos y %s%n", credits,
                 pack == null ? "sin sobre" : pack.getCards().size() + " cartas");
         return new Prize(credits, pack);
@@ -429,6 +511,7 @@ public final class NeoColosseum {
             return false;
         }
         pending = null;
+        forgetPaid(e.questName);
         forgetLineup(e.questName);
         // Tu puesto en la mesa, a la vitrina (2.º a 4.º): el que tenias al caer.
         final int place = forge.neo.ascent.AscentTableEnd.lastFallPlace();
