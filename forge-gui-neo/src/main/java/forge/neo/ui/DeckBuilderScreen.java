@@ -4565,6 +4565,14 @@ public class DeckBuilderScreen extends StackPane {
                         return;
                     }
                     if (choice == 0) {
+                        // Lo mismo que el boton de Guardar: sin nombre o con cartas
+                        // que no caben, save() lo pregunta y te quedas aqui. Antes
+                        // guardaba el mazo ilegal sin decir nada (26-12-2026).
+                        if (editor.getName() == null || editor.getName().isBlank()
+                                || editor.blockingProblem() != null) {
+                            save();
+                            return;
+                        }
                         editor.save();
                     }
                     onBack.run();
