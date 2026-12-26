@@ -12,6 +12,7 @@ import forge.gamemodes.quest.QuestEventChallenge;
 import forge.gamemodes.quest.data.QuestAchievements;
 import forge.localinstance.properties.ForgeConstants;
 import forge.localinstance.skin.FSkinProp;
+import forge.neo.data.SafeFiles;
 
 /**
  * <b>La vitrina de una Quest</b> (Discord, 25-10-2026: <i>"a list of challenges
@@ -212,8 +213,10 @@ public final class NeoQuestTrophies {
         }
         final Properties p = load(questName);
         p.setProperty(key, String.valueOf(read(questName, key) + 1));
-        try (java.io.Writer w = Files.newBufferedWriter(fileOf(questName).toPath(), StandardCharsets.UTF_8)) {
+        try {
+            final java.io.StringWriter w = new java.io.StringWriter();
             p.store(w, "Neo Forge: trophy case");
+            SafeFiles.write(fileOf(questName), w.toString().getBytes(StandardCharsets.UTF_8));
         } catch (final java.io.IOException | RuntimeException e) {
             System.out.println("[vitrina] no se ha podido apuntar " + key + ": " + e);
         }
