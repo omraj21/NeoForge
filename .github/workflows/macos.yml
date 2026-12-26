@@ -12,6 +12,11 @@ on:
         required: false
         default: ""
 
+# Lo que corre al compilar solo necesita leer el repositorio. El trabajo
+# "release" pide aparte el permiso de escribir (26-12-2026).
+permissions:
+  contents: read
+
 env:
   # El commit de Forge sobre el que se ha probado este codigo. Se sube a la vez
   # que se rebasa el arbol de trabajo.
