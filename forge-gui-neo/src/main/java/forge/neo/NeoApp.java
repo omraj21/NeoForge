@@ -4044,7 +4044,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             // en que hace falta: el jugador ya ha dicho que se quiere ir.
             // Atada a ESTA mesa: si para entonces ya se ha salido (o hay otra
             // partida), la valvula no mueve a nadie. Ver abandonMatch(b).
-            ui.setOnAbandon(() -> Platform.runLater(() -> abandonMatch(b, false)));
+            ui.setOnAbandon(() -> Platform.runLater(() -> abandonMatch(b, crashedBinder == b)));
             ui.leaveMatch(action);
         } else {
             // Sin partida detras (maqueta, o aun montandose): al menu y ya. Si
@@ -4080,6 +4080,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             return;
         }
         crashDialogUp = true;
+        crashedBinder = binder;
         table.setPrompt(forge.neo.NeoText.get("app.engineDead.short"));
         table.getMenuOverlay().setOnBackgroundClick(null);
         table.getMenuOverlay().show(crashDialog = new forge.neo.ui.ConfirmDialog(
@@ -4108,6 +4109,14 @@ public class NeoApp extends Application implements SettingsPanel.Host {
 
     /** El aviso de "la partida se ha roto", para saber si sigue A LA VISTA. */
     private forge.neo.ui.ConfirmDialog crashDialog;
+
+    /**
+     * La mesa en la que se ha roto el motor, o null. De ella se sale tambien por
+     * el menu de pausa (Escape quita el aviso sin pulsar su boton), y eso tampoco
+     * lo ha decidido el jugador: contado como {@code QUIT} se perdia una run por
+     * un fallo nuestro (26-12-2026).
+     */
+    private TableBinder crashedBinder;
 
     /**
      * Si el aviso de la partida rota esta de verdad delante.
@@ -4155,6 +4164,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             return;
         }
         crashDialogUp = false;
+        crashedBinder = null;
         if (leaving == null || binder != leaving) {
             // Ya se salio de esa mesa (por aqui o porque el motor volvio).
             return;
