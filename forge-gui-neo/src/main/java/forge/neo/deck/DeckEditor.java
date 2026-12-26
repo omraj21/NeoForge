@@ -3723,6 +3723,16 @@ public final class DeckEditor {
         return oath == null ? List.of() : List.of(oath);
     }
 
+    /**
+     * Si meter o quitar una carta puede cambiar cuales son legales: solo con un
+     * comandante de color a elegir, que se reparte segun lo que ya hay en el
+     * mazo (ver {@link #withWildColors}). Con los demas, lo legal no se mueve.
+     */
+    public boolean legalityDependsOnDeck() {
+        return !usesSignatureSpell()
+                && identitySource().stream().anyMatch(c -> c.getRules().getAddsWildCardColor());
+    }
+
     /** Las cartas que pueden ser comandante en este formato. */
     public List<PaperCard> commanderCandidates(final String query, final int limit) {
         return commandZoneCandidates(query, limit, false, null, false);

@@ -40,6 +40,7 @@ public final class DeckRulesCheck {
         houseRulesArePerDeck();
         commanderColourIdentity();
         wildColourCompanion();
+        legalityDependsOnTheDeckWithAWildColour();
         basicLandsAreUnlimited();
         constructedAllowsFour();
         sideboardCountsTowardsTheLimit();
@@ -698,6 +699,31 @@ public final class DeckRulesCheck {
         final String engine = forge.deck.DeckFormat.Commander.getDeckConformanceProblem(editor.getDeck());
         check("Clara: y el motor tampoco se queja de la identidad",
                 engine == null || !engine.contains("color identity"));
+    }
+
+    /**
+     * Con un color a elegir (Clara) lo legal cambia al meter o quitar una carta;
+     * con Krenko, no. De eso depende que el catalogo vuelva a buscar tras cada
+     * clic o solo repinte (DeckBuilderScreen.afterDeckChange, 26-12-2026).
+     */
+    private static void legalityDependsOnTheDeckWithAWildColour() {
+        final DeckEditor krenko = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
+        krenko.setCommander(card("Krenko, Mob Boss"));
+        check("Krenko: lo legal no depende de lo que hay en el mazo", !krenko.legalityDependsOnDeck());
+
+        final DeckEditor clara = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
+        clara.setCommander(card("The Twelfth Doctor"));
+        clara.setCommander(card("Clara Oswald"));
+        check("Clara: lo legal depende de lo que hay en el mazo", clara.legalityDependsOnDeck());
+        check("Clara: sin nada en el mazo, solo lo legal ensenya una negra", legalSearchFinds(clara, "Doom Blade"));
+        clara.add(card("Llanowar Elves"), 1);
+        check("Clara: con una verde dentro, la negra deja de salir", !legalSearchFinds(clara, "Doom Blade"));
+        clara.remove(card("Llanowar Elves"), 1);
+        check("Clara: y al quitar la verde vuelve", legalSearchFinds(clara, "Doom Blade"));
+    }
+
+    private static boolean legalSearchFinds(final DeckEditor editor, final String name) {
+        return names(editor.find(name, true, null, Integer.MAX_VALUE, false).cards).contains(name);
     }
 
     /** Las tierras basicas no tienen limite en ningun formato. */

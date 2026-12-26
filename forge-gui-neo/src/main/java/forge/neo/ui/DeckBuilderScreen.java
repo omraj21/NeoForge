@@ -3097,11 +3097,35 @@ public class DeckBuilderScreen extends StackPane {
         return row;
     }
 
+    /**
+     * El catalogo, tras meter o quitar una carta del mazo.
+     *
+     * <p>Casi siempre salen las mismas y solo cambian los numeros y lo apagado:
+     * se repinta la pagina, sin buscar otra vez entre todas las cartas
+     * (26-12-2026). Hay que buscar si la LISTA depende del mazo: al ocultar las
+     * ya puestas, o si solo sale lo legal y el comandante trae un color a elegir.
+     * <b>Un filtro nuevo que mire el mazo tiene que entrar aqui</b>, o la lista
+     * se queda vieja.
+     *
+     * <p>Un clic en una casilla no pasa por aqui: ella sola se pone al dia, y si
+     * al ocultar las puestas se fuera al momento, un doble clic meteria la carta
+     * que ocupa su sitio.
+     */
+    private void afterDeckChange() {
+        if (hideUsed || (onlyLegal && editor.legalityDependsOnDeck())) {
+            final int first = pager.from();
+            refreshCatalogue();
+            pager.goToItem(first);
+        } else {
+            fillResults();
+        }
+    }
+
     /** Una copia menos en el mazo (los "-" de la lista, la cuadricula y la vista visual). */
     private void removeOne(final PaperCard card) {
         editor.remove(card, 1);
         refreshDeck();
-        refreshCatalogue();
+        afterDeckChange();
     }
 
     /** Una copia mas, si cabe (los "+"); si no, por que no. */
@@ -3113,7 +3137,7 @@ public class DeckBuilderScreen extends StackPane {
         }
         editor.add(card, 1);
         refreshDeck();
-        refreshCatalogue();
+        afterDeckChange();
     }
 
     /**
@@ -3418,14 +3442,14 @@ public class DeckBuilderScreen extends StackPane {
                         () -> {
                             editor.remove(card, 1);
                             refreshDeck();
-                            refreshCatalogue();
+                            afterDeckChange();
                         }),
                 have > 1 ? new CardActionMenu.Action(NeoText.get("deck.removeAll"),
                         NeoText.get("deck.allCopies", have), true,
                         () -> {
                             editor.remove(card, have);
                             refreshDeck();
-                            refreshCatalogue();
+                            afterDeckChange();
                         }) : null,
                 // Al banquillo (Ana, 06-10-2026: "como anyado algo al banquillo?").
                 editor.hasSideboard() && editor.copiesOfPrintingInMain(card) > 0
@@ -4600,14 +4624,14 @@ public class DeckBuilderScreen extends StackPane {
         actions.add(new CardActionMenu.Action(NeoText.get("deck.addOne"), no, no == null, () -> {
             editor.add(card, 1);
             refreshDeck();
-            refreshCatalogue();
+            afterDeckChange();
         }));
         if (no == null && room > 1) {
             final int many = Math.min(room, 4);
             actions.add(new CardActionMenu.Action(NeoText.get("deck.addMany", many), null, true, () -> {
                 editor.add(card, many);
                 refreshDeck();
-                refreshCatalogue();
+                afterDeckChange();
             }));
         }
         if (editor.hasSideboard()) {
@@ -4624,7 +4648,7 @@ public class DeckBuilderScreen extends StackPane {
             actions.add(new CardActionMenu.Action(NeoText.get("deck.removeOne"), null, true, () -> {
                 editor.remove(card, 1);
                 refreshDeck();
-                refreshCatalogue();
+                afterDeckChange();
             }));
         }
         if (editor.usesCommander()) {
