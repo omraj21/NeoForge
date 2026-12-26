@@ -1,7 +1,15 @@
 package forge.neo.deck;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.Map;
+
+import forge.deck.CardPool;
 import forge.deck.Deck;
 import forge.deck.DeckBase;
+import forge.deck.DeckSection;
+import forge.deck.io.DeckSerializer;
 import forge.util.storage.IStorage;
 
 /**
@@ -49,5 +57,36 @@ public final class DeckNames {
             free = name + " (" + n + ")";
         }
         return free;
+    }
+
+    /**
+     * Si ese fichero tiene el mazo ENTERO: acaba en salto de linea y, leido por
+     * el motor, da el mismo nombre y el mismo total de cartas.
+     *
+     * <p>Hay que leerlo porque el motor no avisa: con el disco lleno escribe un
+     * trozo, o nada, y no lanza ningun error; y su almacen apunta el mazo en la
+     * lista ANTES de escribirlo, asi que {@code contains} dice siempre que si.
+     * Se compara el total y no seccion por seccion porque al cargar un mazo el
+     * motor puede pasar cartas de una a otra.
+     */
+    public static boolean written(final File f, final Deck d) {
+        try {
+            final byte[] bytes = Files.readAllBytes(f.toPath());
+            if (bytes.length == 0 || bytes[bytes.length - 1] != '\n') {
+                return false;
+            }
+            final Deck saved = DeckSerializer.fromFile(f);
+            return saved != null && saved.getName().equals(d.getName()) && total(saved) == total(d);
+        } catch (final IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static int total(final Deck d) {
+        int cards = 0;
+        for (final Map.Entry<DeckSection, CardPool> section : d) {
+            cards += section.getValue().countAll();
+        }
+        return cards;
     }
 }
