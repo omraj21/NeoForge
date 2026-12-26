@@ -74,6 +74,12 @@ public final class NeoBackup {
         PUZZLES("puzzle/"),
         TOURNAMENT("tournament/"),
         LOOK("neo/avatars/", "neo/playmats/", "neo/sleeves/"),
+        /** La partida de Rogue Commander: la guarda el motor ({@code RogueIO}). */
+        ROGUE("rogue-commander/"),
+        /** Los cubos traidos de CubeCobra. */
+        CUBES("neo/cubes/"),
+        /** Los perfiles de la IA del jugador. */
+        AI_PROFILES("neo/ai/"),
         SETTINGS("preferences/neo.properties"),
         MUSIC("neo/music/", "custom/");
 
@@ -580,6 +586,7 @@ public final class NeoBackup {
     /** Los grupos que se ensenyan al importar, en orden. */
     public static List<Group> shownGroups() {
         return new ArrayList<>(Arrays.asList(Group.DECKS, Group.QUEST, Group.ADVENTURE_SAVES,
-                Group.ACHIEVEMENTS, Group.PUZZLES, Group.TOURNAMENT, Group.LOOK, Group.SETTINGS, Group.MUSIC));
+                Group.ACHIEVEMENTS, Group.PUZZLES, Group.TOURNAMENT, Group.LOOK, Group.ROGUE, Group.CUBES,
+                Group.AI_PROFILES, Group.SETTINGS, Group.MUSIC));
     }
 }

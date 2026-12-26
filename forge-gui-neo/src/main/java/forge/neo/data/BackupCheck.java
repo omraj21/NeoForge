@@ -11,7 +11,9 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -187,12 +189,125 @@ public final class BackupCheck {
                             && new File(b, "decks/commander/Atraxa.dck").isFile(),
                     "y si llega al arranque, no toca nada, lo dice y no se reintenta",
                     "un zip malo ha hecho algo: " + r3);
+
+            newFolders(tmp);
         } finally {
             delete(tmp);
         }
     }
 
     // ------------------------------------------------------------------
+
+    /** Rogue Commander, los cubos y los perfiles de la IA no iban en la copia (26-12-2026). */
+    private static void newFolders(final File tmp) throws IOException {
+        final String[] files = {"rogue-commander/run.dat", "neo/cubes/abc.dck", "neo/ai/Mio.ai"};
+        final File from = new File(tmp, "carpetas-pc");
+        for (final String f : files) {
+            write(from, f, "del PC: " + f);
+        }
+        final File zip = new File(tmp, "carpetas.zip");
+        final NeoBackup.Summary s = NeoBackup.export(places(from), zip, false, "1.0.78", "windows");
+        check(s.count(NeoBackup.Group.ROGUE) == 1 && s.count(NeoBackup.Group.CUBES) == 1
+                        && s.count(NeoBackup.Group.AI_PROFILES) == 1
+                        && NeoBackup.shownGroups().size() == NeoBackup.Group.values().length,
+                "Rogue Commander, los cubos y los perfiles de la IA van en la copia, y se cuentan",
+                "falta alguna de las tres carpetas: " + s.counts);
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            final File to = new File(tmp, "carpetas-" + mode);
+            write(to, "neo/cubes/otro.dck", "mio");
+            importar(to, zip, mode);
+            check(tree(from, "rogue-commander", "neo/cubes/abc.dck", "neo/ai")
+                            .equals(tree(to, "rogue-commander", "neo/cubes/abc.dck", "neo/ai"))
+                            && new File(to, "neo/cubes/otro.dck").exists() == (mode == NeoBackup.Mode.ADD),
+                    mode + ": las tres llegan enteras", mode + ": falta algo: " + tree(to));
+        }
+
+        // Una copia de una version anterior: ni las trae ni las nombra.
+        final File old = zip(new File(tmp, "antigua.zip"),
+                "data/decks/commander/Viejo.dck", "[metadata]\nName=Viejo\n",
+                "data/decks/draft/Mi liga/human.dck", "[metadata]\nName=Mi. liga\n",
+                "data/quest/saves/Q.dat", "q\n",
+                "adventure/Shandalar/slot1.sav", "s\n",
+                "data/preferences/neo.properties", "#x\nuiScale=1.5\naiProfile=Reckless\n",
+                NeoBackup.MANIFEST, OLD_MANIFEST);
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            final File to = new File(tmp, "antigua-" + mode);
+            for (final String f : files) {
+                write(to, f, "mio: " + f);
+            }
+            final Map<String, String> mine = tree(to, "rogue-commander", "neo/cubes", "neo/ai");
+            final Properties r = importar(to, old, mode);
+            check(r.getProperty("error") == null
+                            && read(to, "decks/commander/Viejo.dck").equals("[metadata]\nName=Viejo\n")
+                            && read(to, "decks/draft/Mi liga/human.dck").equals("[metadata]\nName=Mi. liga\n")
+                            && read(to, "quest/saves/Q.dat").equals("q\n")
+                            && read(to, "adventure/Shandalar/slot1.sav").equals("s\n")
+                            && "Reckless".equals(readProps(to, "preferences/neo.properties").getProperty("aiProfile")),
+                    mode + ": una copia de una version anterior se importa entera",
+                    mode + ": la copia antigua no entra: " + r + " " + tree(to));
+            check(mine.equals(tree(to, "rogue-commander", "neo/cubes", "neo/ai")),
+                    mode + ": y las tres carpetas que no trae se quedan como estaban",
+                    mode + ": una copia antigua ha tocado carpetas que no trae: " + tree(to));
+        }
+    }
+
+    /** El de verdad, exportado con la version anterior a los grupos nuevos (26-12-2026). */
+    private static final String OLD_MANIFEST = "#Neo Forge\n#Sat Dec 26 19:50:00 UTC 2026\n"
+            + "date=2026-12-26 19\\:50\ndecks=2\nformat=1\ngroup.ACHIEVEMENTS=0\ngroup.ADVENTURE_SAVES=1\n"
+            + "group.DECKS=2\ngroup.LOOK=0\ngroup.PUZZLES=0\ngroup.QUEST=1\ngroup.SETTINGS=1\n"
+            + "group.TOURNAMENT=0\nplatform=linux\nversion=1.0.77\n";
+
+    // ------------------------------------------------------------------
+
+    /** La Aventura dentro de la carpeta de datos, como en la version portable. */
+    private static NeoBackup.Places places(final File root) {
+        return new NeoBackup.Places(root, new File(root, "adventure"));
+    }
+
+    /** Lo que hace el juego: preparar el zip, cerrarse, y aplicarlo al volver a abrirse. */
+    private static Properties importar(final File root, final File zip, final NeoBackup.Mode mode) throws IOException {
+        NeoBackup.stage(root, zip, mode);
+        NeoBackup.applyPending(places(root));
+        return NeoBackup.takeResult(root);
+    }
+
+    /** Un zip hecho a mano: nombre, contenido, nombre, contenido... */
+    private static File zip(final File zip, final String... kv) throws IOException {
+        try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(zip))) {
+            for (int i = 0; i + 1 < kv.length; i += 2) {
+                z.putNextEntry(new ZipEntry(kv[i]));
+                z.write(kv[i + 1].getBytes(StandardCharsets.UTF_8));
+                z.closeEntry();
+            }
+        }
+        return zip;
+    }
+
+    /**
+     * Todo lo que hay en esas carpetas (o en {@code root} entero), byte a byte:
+     * ruta y contenido. Las carpetas tambien cuentan, acabadas en "/".
+     */
+    private static Map<String, String> tree(final File root, final String... only) throws IOException {
+        final Map<String, String> out = new TreeMap<>();
+        if (only.length == 0) {
+            tree(root, "", out);
+        }
+        for (final String o : only) {
+            tree(new File(root, o), o, out);
+        }
+        return out;
+    }
+
+    private static void tree(final File f, final String name, final Map<String, String> out) throws IOException {
+        if (f.isFile()) {
+            out.put(name, new String(Files.readAllBytes(f.toPath()), StandardCharsets.ISO_8859_1));
+        } else if (f.isDirectory()) {
+            out.put(name + "/", "");
+            for (final String kid : f.list()) {
+                tree(new File(f, kid), name.isEmpty() ? kid : name + "/" + kid, out);
+            }
+        }
+    }
 
     private static java.util.Set<String> names(final File zip) throws IOException {
         final java.util.Set<String> out = new java.util.HashSet<>();
