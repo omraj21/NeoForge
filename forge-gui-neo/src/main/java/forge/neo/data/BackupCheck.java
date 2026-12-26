@@ -514,11 +514,12 @@ public final class BackupCheck {
         final String path = odd.getAbsolutePath() + File.separator;
         final StringBuilder bad = new StringBuilder();
         for (final String text : new String[] {"", "started\n", "a medias\nroot " + path + "\nzip 1 1\nend\n",
-            "started\nroot " + path + "\nzip 1 1\nexisted " + path + "quest\nabsent " + path + "dec",
+            "started\nroot " + path + "\nzip 1 1\nexisted " + path + "neo/avatars\nabsent " + path + "dec",
             "started\nroot " + path + "\nzip 1 1\notra " + path + "decks\nend\n",
             "started\nroot E:\\datos\\\nzip 1 1\nabsent " + path + "decks\nend\n"}) {
             NeoBackup.stage(odd, zip, NeoBackup.Mode.REPLACE);
-            aside(odd, "quest");
+            // Un grupo que este zip no trae: si no, lo pararia lo apartado y no el diario.
+            aside(odd, "neo/avatars");
             write(odd, ImportJournal.FILE, text);
             final Map<String, String> now = data(odd);
             NeoBackup.applyPending(places(odd));
@@ -526,7 +527,7 @@ public final class BackupCheck {
             if (!now.equals(data(odd)) || r == null || r.getProperty("error") == null || r.getProperty("partial") == null) {
                 bad.append(" [").append(text).append("] ").append(r);
             }
-            new File(odd, "quest" + ImportJournal.ASIDE).renameTo(new File(odd, "quest"));
+            new File(odd, "neo/avatars" + ImportJournal.ASIDE).renameTo(new File(odd, "neo/avatars"));
         }
         check(bad.length() == 0, "con un diario ilegible no se toca nada, no se importa y se avisa",
                 "ha hecho algo con un diario ilegible:" + bad);
