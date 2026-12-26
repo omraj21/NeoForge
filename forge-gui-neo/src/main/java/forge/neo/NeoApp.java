@@ -4076,7 +4076,10 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      * uno esperando una respuesta que ya no va a llegar nunca.
      */
     private void onEngineCrashed() {
-        if (table == null) {
+        // Sin partida en curso no hay a quien avisar: un Error del motor vuelve
+        // primero a quien lanzo la partida, que ya la ha cerrado y lo ha dicho, y
+        // despues mata su hilo, que es lo que llega aqui (26-12-2026).
+        if (table == null || binder == null) {
             return;
         }
         crashDialogUp = true;
