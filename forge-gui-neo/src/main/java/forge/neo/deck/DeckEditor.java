@@ -2413,10 +2413,7 @@ public final class DeckEditor {
             if (!seen.add(normalized(card.getName()))) {
                 continue;
             }
-            if (!inCardPool(card)
-                    || (pool != null && !pool.getFilterRules().test(card))
-                    || (identity != null && !identity.test(card))
-                    || overCopies(card) || overOwned(card)) {
+            if (isForbidden(card, pool, identity) || overCopies(card) || overOwned(card)) {
                 out.add(card);
             }
         }
@@ -2438,14 +2435,28 @@ public final class DeckEditor {
                 // que el comandante y elegir luego uno de otro color dejaba el
                 // mazo sin guardar y sin nada marcado (27-09-2026).
                 final boolean badCompanion = isCompanionCard(card) && usesCompanion()
-                        && (!inCardPool(card) || (pool != null && !pool.getFilterRules().test(card))
-                                || (identity != null && !identity.test(card)));
+                        && isForbidden(card, pool, identity);
                 if (overCopies(card) || badCompanion) {
                     out.add(card);
                 }
             }
         }
         return out;
+    }
+
+    /**
+     * Esta carta no puede estar en el mazo, ni una copia: prohibida, fuera del
+     * pozo del formato o de otro color que el comandante.
+     *
+     * <p>La misma pregunta para marcarlas ({@link #illegalCards}) y para
+     * quitarlas ({@link #removeIllegal}): a la segunda le faltaba el pozo, y
+     * "Quitarlas ahora" no quitaba nada y volvia a salir (26-12-2026).
+     */
+    private boolean isForbidden(final PaperCard card, final GameFormat pool,
+                                final Predicate<PaperCard> identity) {
+        return !inCardPool(card)
+                || (pool != null && !pool.getFilterRules().test(card))
+                || (identity != null && !identity.test(card));
     }
 
     /**
@@ -2556,10 +2567,14 @@ public final class DeckEditor {
         int removed = 0;
         final DeckFormat df = deckFormat();
         final Predicate<PaperCard> id = identityFilter();
+        final GameFormat pool = format.poolFormat();
         for (final PaperCard card : illegalCards()) {
-            if (!inCardPool(card) || (id != null && !id.test(card))) {
-                // Prohibida o fuera de la identidad de color: fuera entera.
-                removed += dropCopies(card, countOf(card));
+            if (isForbidden(card, pool, id)) {
+                // No cabe ni una: fuera entera. En limitado, al pozo: borrarla
+                // de las dos zonas la perdia del draft, y con otro comandante
+                // puede volver a caber (26-12-2026).
+                removed += format.poolInSideboard()
+                        ? dropFromMain(card, countInMain(card)) : dropCopies(card, countOf(card));
                 continue;
             }
             // Los dos techos se arreglan por separado porque no se miden sobre
@@ -2594,13 +2609,19 @@ public final class DeckEditor {
      * Quita N copias de esa carta, por nombre y solo del mazo principal.
      *
      * <p>En limitado vuelven a la banda, igual que con {@link #remove}: esto
-     * saca del principal cartas de las que hay más copias de las que tienes, y
-     * esas copias <b>existen</b> - están de más en el mazo, no de más en el
-     * mundo.
+     * saca del principal cartas de las que hay más copias de las que tienes, o
+     * que no caben en el mazo, y esas copias <b>existen</b> - están de más en el
+     * mazo, no de más en el mundo.
      */
     private int dropFromMain(final PaperCard card, final int amount) {
+        final CardPool before = new CardPool();
+        before.addAll(deck.getMain());
         final int gone = drop(card, amount, new DeckSection[] {DeckSection.Main});
-        backToPool(card, gone);
+        // Cada impresion vuelve siendo ella: el pozo las cuenta por separado, y
+        // con dos artes de la misma carta volvian dos del mismo (26-12-2026).
+        for (final Map.Entry<PaperCard, Integer> e : before) {
+            backToPool(e.getKey(), e.getValue() - deck.getMain().count(e.getKey()));
+        }
         return gone;
     }
 
@@ -2609,9 +2630,9 @@ public final class DeckEditor {
      *
      * <p>Estas <b>no</b> vuelven al pozo, y es la diferencia con
      * {@link #dropFromMain}: aquí se quitan copias que se pasan del límite del
-     * formato o cartas prohibidas, o sea copias que no deberían existir.
-     * Devolverlas a la banda sería deshacer la limpieza que acaba de pedir el
-     * jugador.
+     * formato o cartas prohibidas (estas, solo donde no hay pozo), o sea copias
+     * que no deberían existir. Devolverlas a la banda sería deshacer la limpieza
+     * que acaba de pedir el jugador.
      */
     private int dropCopies(final PaperCard card, final int amount) {
         return drop(card, amount, new DeckSection[] {DeckSection.Sideboard, DeckSection.Main});

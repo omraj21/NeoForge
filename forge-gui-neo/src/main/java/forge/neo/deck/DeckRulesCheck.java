@@ -4193,13 +4193,16 @@ public final class DeckRulesCheck {
     }
 
     /**
-     * <b>Actualizar desde el enlace</b> (26-12-2026). Cada actualizacion sumaba
-     * otra vez el banquillo del enlace (4, 8, 12...), las Atracciones y otra copia
-     * del companero. Sin red: la lista "bajada" es un mazo hecho aqui.
+     * <b>Actualizar desde el enlace, y quitar lo que no cabe</b> (26-12-2026).
+     * Cada actualizacion sumaba otra vez el banquillo del enlace (4, 8, 12...),
+     * las Atracciones y otra copia del companero. Y "Quitarlas ahora" no quitaba
+     * una carta de fuera del pozo del formato, y en un draft borraba las de otro
+     * color. Sin red: la lista "bajada" es un mazo hecho aqui.
      */
     private static void linkSideboardAndCardsThatDoNotFit() {
         linkImportedAndUpdatedIsTheSameDeck();
         linkAgainstWhatYouHad();
+        cardsThatDoNotFitAreRemoved();
     }
 
     private static final java.util.Map<String, Integer> SIXTY =
@@ -4327,6 +4330,80 @@ public final class DeckRulesCheck {
         mine = linked(null, SIXTY, java.util.Map.of(KAHEERA, 1));
         link = linked(null, SIXTY, java.util.Map.of("Swords to Plowshares", 4));
         linkLeaves("en la Quest tu companero se queda", quest, mine, link, mine);
+    }
+
+    /** "Quitarlas ahora": lo quita todo, y en un draft no se pierde ninguna. */
+    private static void cardsThatDoNotFitAreRemoved() {
+        final String name = "__neocheck-banquillo__";
+        // Fuera del pozo del formato: se marca, y quitarlo lo quita.
+        final PaperCard ring = card("Sol Ring");
+        final DeckEditor modern = DeckEditor.createNew(NeoFormat.MODERN, name);
+        modern.addAnyway(card("Lightning Bolt"), 4);
+        modern.addAnyway(ring, 1);
+        final boolean marked = modern.illegalCards().equals(List.of(ring));
+        int removed = modern.removeIllegal();
+        check("Lo que no cabe: el Sol Ring de un mazo de Modern se quita (" + removed + ")",
+                marked && removed == 1 && modern.illegalCards().isEmpty() && modern.mainCount() == 4);
+
+        // En un draft la carta de otro color es tuya: vuelve al pozo, cada arte
+        // con su cuenta, por si luego cambias de comandante.
+        final DeckContext draft = new DeckContext() {
+            @Override public String getLabel() { return "Commander Draft"; }
+            @Override public forge.deck.DeckFormat deckFormat() { return forge.game.GameType.CommanderDraft.getDeckFormat(); }
+            @Override public forge.util.storage.IStorage<Deck> storage() { return NeoFormat.VINTAGE.storage(); }
+            @Override public List<PaperCard> pool() { return List.of(); }
+            @Override public int owned(final PaperCard card) { return 4; }
+            @Override public boolean poolInSideboard() { return true; }
+        };
+        final PaperCard counter = card("Counterspell");
+        final PaperCard otherCounter = otherPrinting("Counterspell");
+        final Deck picks = linked("Krenko, Mob Boss", java.util.Map.of("Shock", 2, "Counterspell", 1),
+                java.util.Map.of("Counterspell", 1));
+        picks.getMain().add(otherCounter, 2);
+        final DeckEditor drafted = new DeckEditor(draft, picks);
+        removed = drafted.removeIllegal();
+        final forge.deck.CardPool left = drafted.getDeck().getMain();
+        final forge.deck.CardPool pool = drafted.getDeck().get(DeckSection.Sideboard);
+        check("Lo que no cabe: en un draft vuelve al pozo, no se pierde (" + removed + ", en el pozo " + pool + ")",
+                removed == 3 && drafted.illegalCards().isEmpty() && left.countAll() == 2
+                        && pool.count(counter) == 2 && pool.count(otherCounter) == 2);
+
+        // Y con cualquier mazo: el mismo monton, con algo malo de cada clase
+        // (prohibidas, de fuera del pozo, de otro color, copias de mas en las
+        // dos zonas, el comandante repetido), en todos los formatos. Menos los
+        // dos de limitado, donde cabe todo: el suyo es el de LimitedLike.
+        final List<DeckEditor> piles = new ArrayList<>();
+        for (final NeoFormat f : NeoFormat.values()) {
+            if (f != NeoFormat.DRAFT && f != NeoFormat.SELLADO) {
+                piles.add(DeckEditor.createNew(f, name));
+            }
+        }
+        piles.add(new DeckEditor(new LimitedLike(), new Deck(name)));
+        piles.add(new DeckEditor(draft, new Deck(name)));
+        piles.add(new DeckEditor(new AdventureLike(List.of(), java.util.Map.of(),
+                java.util.Map.of("Shock", 0, "Mountain", 3)), new Deck(name)));
+        final DeckEditor wild = DeckEditor.createNew(NeoFormat.COMMANDER, name);
+        wild.setCommander(card("Clara Oswald"));
+        piles.add(wild);
+        final List<String> wrong = new ArrayList<>();
+        for (final DeckEditor d : piles) {
+            if (d.commanders().isEmpty() && !d.setCommander(card("Krenko, Mob Boss"))) {
+                d.setCommander(card("Chandra, Torch of Defiance"));
+            }
+            for (final String c : List.of("Sol Ring", "Black Lotus", "Oko, Thief of Crowns", "Counterspell",
+                    "Savannah Lions", "Shock", "Krenko, Mob Boss", "Mountain")) {
+                d.addAnyway(card(c), 6);
+            }
+            d.addSideboardAnyway(card("Shock"), 2);
+            d.addSideboardAnyway(card(KAHEERA), 1);
+            final boolean some = !d.illegalCards().isEmpty();
+            d.removeIllegal();
+            if (!some || !d.illegalCards().isEmpty()) {
+                wrong.add(d.getFormat().getLabel() + (some ? " " + d.illegalCards() : " sin nada marcado"));
+            }
+        }
+        check("Lo que no cabe: despues de quitarlo no queda nada, en " + piles.size() + " mazos " + wrong,
+                wrong.isEmpty());
     }
 
     /**
