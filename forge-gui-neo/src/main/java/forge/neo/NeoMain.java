@@ -40,6 +40,28 @@ public final class NeoMain {
             main(withUi);
             return;
         }
+        // Una comprobacion que revienta tiene que salir con error (26-12-2026).
+        // Con System.exit y no soltando la excepcion: los hilos que quedan vivos
+        // (el motor, la red) dejaban el proceso abierto. Las dos ordenes con
+        // ventana siguen como estaban.
+        try {
+            dispatch(args);
+        } catch (final Throwable t) {
+            final String cmd = command(args);
+            if ("ui".equals(cmd) || "adventure".equals(cmd)) {
+                throw t;
+            }
+            t.printStackTrace();
+            System.exit(1);
+        }
+    }
+
+    /** La orden: el primer argumento, o "list" si no hay o es una opcion. */
+    private static String command(final String[] args) {
+        return args.length > 0 && !args[0].startsWith("-") ? args[0].toLowerCase(Locale.ROOT) : "list";
+    }
+
+    private static void dispatch(final String[] args) {
         // Lo PRIMERO: las -D de la linea de comandos.
         //
         // Los lanzadores pasan todos los argumentos DESPUES de la clase, asi
@@ -64,7 +86,7 @@ public final class NeoMain {
         // quedaba en blanco tras varios duelos (ver PrismGuard).
         forge.neo.platform.PrismGuard.beforeJavaFx();
 
-        final String cmd = args.length > 0 && !args[0].startsWith("-") ? args[0].toLowerCase(Locale.ROOT) : "list";
+        final String cmd = command(args);
 
         // Y aqui mismo, antes que nada mas: la prueba del propio NeoPortable.
         //
@@ -1021,11 +1043,16 @@ public final class NeoMain {
                 banner("Aventura de pruebas");
                 forge.neo.quest.QuestSandbox.run(args);
                 break;
-            default:
+            case "list":
                 listDecks();
                 System.out.println();
                 System.out.println("  Comandos: play | watch     (--deck=nombre --opponents=N --timeout=S -v)");
                 break;
+            default:
+                // Antes listaba los mazos y salia con 0: un comprobador mal
+                // escrito parecia que habia pasado.
+                System.err.println("Unknown command: " + cmd);
+                System.exit(2);
         }
 
         System.exit(0);
