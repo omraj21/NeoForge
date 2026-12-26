@@ -676,7 +676,7 @@ final class NeoAppDraft {
                 run.record(false);
             }
             if (why != TableBinder.Abandon.BEFORE_START) {
-                engine.interrupt();
+                NeoApp.letGo(engine);
             }
         });
         engine.start();

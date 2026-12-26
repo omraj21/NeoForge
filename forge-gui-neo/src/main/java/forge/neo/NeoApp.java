@@ -4201,6 +4201,18 @@ public class NeoApp extends Application implements SettingsPanel.Host {
     }
 
     /**
+     * Suelta el hilo de una partida dejada a la fuerza, para que no se quede
+     * parado. Suele ser el del propio motor (la primera partida corre en el hilo
+     * que la lanza), y ese, interrumpido, da un informe de error: con "Game-" en
+     * el nombre {@code NeoGuiBase} lo tomaria por la partida de ahora y avisaria
+     * de que se ha roto. Empezar por "Game" si le hace falta (26-12-2026).
+     */
+    static void letGo(final Thread engine) {
+        engine.setName("Game left behind");
+        engine.interrupt();
+    }
+
+    /**
      * La partida ha reventado en su hilo y ya no hay mesa donde decirlo: se
      * vuelve a la pantalla de la que salio, y el aviso va encima. Sin el, volver
      * de golpe parecia una derrota.
@@ -5323,11 +5335,11 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             }
         }, "Game-neo-launcher");
         engine.setDaemon(true);
-        // Si el motor no va a contestar, se suelta al hilo que lo espera; si no
-        // llego a empezar, vuelve solo.
+        // Si el motor no va a contestar, se suelta su hilo; si no llego a
+        // empezar, vuelve solo.
         liveBinder.setOnAbandoned(why -> {
             if (why != TableBinder.Abandon.BEFORE_START) {
-                engine.interrupt();
+                letGo(engine);
             }
         });
         engine.start();

@@ -206,7 +206,7 @@ final class NeoAppTournament {
                 tournament.record(false);
             }
             if (why != TableBinder.Abandon.BEFORE_START) {
-                engine.interrupt();
+                NeoApp.letGo(engine);
             }
         });
         engine.start();
@@ -278,7 +278,7 @@ final class NeoAppTournament {
         // pendiente, para verlo otra vez o para resolverlo sin mirar.
         liveBinder.setOnAbandoned(why -> {
             if (why != TableBinder.Abandon.BEFORE_START) {
-                engine.interrupt();
+                NeoApp.letGo(engine);
             }
         });
         engine.start();

@@ -770,7 +770,7 @@ final class NeoAppAscent {
                 run.clearFighting();
             }
             if (why != TableBinder.Abandon.BEFORE_START) {
-                engine.interrupt();
+                NeoApp.letGo(engine);
             }
         });
         engine.start();

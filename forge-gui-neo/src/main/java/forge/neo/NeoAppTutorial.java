@@ -105,12 +105,11 @@ final class NeoAppTutorial {
         }, "Game-neo-launcher");
         engine.setDaemon(true);
         // Dejada a la fuerza, la leccion se para ahi. Y si el motor no va a
-        // contestar, se suelta al hilo que lo espera; si no llego a empezar,
-        // vuelve solo.
+        // contestar, se suelta su hilo; si no llego a empezar, vuelve solo.
         liveBinder.setOnAbandoned(why -> {
             run.cancel();
             if (why != TableBinder.Abandon.BEFORE_START) {
-                engine.interrupt();
+                NeoApp.letGo(engine);
             }
         });
         engine.start();
