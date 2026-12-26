@@ -192,6 +192,13 @@ public final class BackupCheck {
 
             newFolders(tmp);
             realContents(tmp);
+            failures(tmp);
+            leftHalfway(tmp);
+            everyStep(tmp);
+            unfinishedUndo(tmp);
+            refusals(tmp);
+            ownFiles(tmp);
+            links(tmp);
         } finally {
             delete(tmp);
         }
@@ -311,6 +318,459 @@ public final class BackupCheck {
     }
 
     // ------------------------------------------------------------------
+    // Deshacer (26-12-2026)
+
+    /** Un jugador con algo en cada sitio, para comparar antes y despues. */
+    private static File player(final File root) throws IOException {
+        write(root, "decks/commander/Mio.dck", "mio");
+        write(root, "decks/commander/Los dos.dck", "el mio");
+        write(root, "decks/X.broken-heart.dck", "un mazo como otro");
+        new File(root, "decks/Vacia").mkdir();
+        write(root, "quest/saves/Mia.dat", "mia");
+        write(root, "quest/saves/Rota.dat.broken-20261226-101112-131", "rota");
+        write(root, "adventure/Shandalar/slot1.sav", "mi aventura");
+        write(root, "adventure/settings.json", "{\"mia\":true}");
+        write(root, "neo/avatars/yo.png", "yo");
+        write(root, "preferences/forge.preferences", "del motor");
+        writeProps(root, SETTINGS, "uiScale", "0.8", "aiProfile", "Cautious", "playerName", "Ñandú 日本");
+        writeProps(root, SETTINGS + ".bak", "aiProfile", "El de antes");
+        return root;
+    }
+
+    private static final String SETTINGS = "preferences/neo.properties";
+
+    /** Un zip que le cambia algo en cada sitio. Los cubos no los tenia. */
+    private static File incoming(final File zip) throws IOException {
+        return zip(zip,
+                "data/decks/commander/Los dos.dck", "el del zip",
+                "data/decks/Coleccion/Nuevo.dck", "nuevo",
+                "data/quest/saves/Suya.dat", "suya",
+                "adventure/Otro/slot2.sav", "su aventura",
+                "data/neo/cubes/cubo.dck", "cubo",
+                "data/preferences/neo.properties", "uiScale=1.5\naiProfile=Reckless\nnuevo=1\n",
+                NeoBackup.MANIFEST, "format=1\n");
+    }
+
+    /** Todo menos las copias previas y el resultado: asi se ve tambien si queda algo de la importacion. */
+    private static Map<String, String> data(final File root) throws IOException {
+        final Map<String, String> out = tree(root);
+        out.keySet().removeIf(k -> k.startsWith("neo/backups") || k.equals(NeoBackup.RESULT));
+        return out;
+    }
+
+    /** Lo mismo sin la fecha que pone Properties: para comparar dos importaciones. */
+    private static Map<String, String> undated(final File root) throws IOException {
+        final Map<String, String> out = data(root);
+        out.replaceAll((k, v) -> k.startsWith(SETTINGS) ? v.replaceAll("(?m)^#.*\\R", "") : v);
+        return out;
+    }
+
+    /**
+     * Para en el paso numero {@code nth} de los que empiezan por {@code prefix}: con un
+     * fallo, o con un corte, que es un Error porque nadie lo recoge para deshacer nada.
+     */
+    private static final class Stop extends NeoBackup.Probe {
+        private final String prefix;
+        private final boolean cut;
+        private int left;
+        /** Donde ha parado, o {@code null} si no ha llegado. */
+        private String step;
+        /** Si para entonces ya se habia apuntado que acabo bien. */
+        private boolean done;
+
+        Stop(final String prefix, final int nth, final boolean cut) {
+            this.prefix = prefix;
+            this.left = nth;
+            this.cut = cut;
+        }
+
+        @Override
+        void at(final String now) throws IOException {
+            if (step == null && now.startsWith(prefix) && --left == 0) {
+                step = now;
+                if (cut) {
+                    throw new Error("corte de prueba en " + now);
+                }
+                throw new IOException("fallo de prueba en " + now);
+            }
+            done |= step == null && now.equals("done");
+        }
+    }
+
+    /** Un arranque que se corta: no llega a escribir el resultado. */
+    private static void cutAt(final File root, final Stop stop) {
+        NeoBackup.applyPending(places(root), stop);
+        if (!stop.done) {
+            new File(root, NeoBackup.RESULT).delete();
+        }
+    }
+
+    private static void failures(final File tmp) throws IOException {
+        final File zip = incoming(new File(tmp, "fallos.zip"));
+        final Object[][] cases = {
+            {NeoBackup.Mode.REPLACE, "written ", 1, "tras escribir el primer fichero"},
+            {NeoBackup.Mode.ADD, "written ", 1, "tras escribir el primer fichero"},
+            {NeoBackup.Mode.REPLACE, "aside ", 1, "antes de apartar la primera carpeta"},
+            {NeoBackup.Mode.REPLACE, "aside ", 2, "antes de apartar la segunda"},
+            {NeoBackup.Mode.REPLACE, "written data/neo/cubes/", 1, "con una carpeta que antes no existia"},
+        };
+        for (int i = 0; i < cases.length; i++) {
+            final NeoBackup.Mode mode = (NeoBackup.Mode) cases[i][0];
+            final File root = player(new File(tmp, "fallo-" + i));
+            final Map<String, String> before = data(root);
+            NeoBackup.stage(root, zip, mode);
+            final Stop stop = new Stop((String) cases[i][1], (Integer) cases[i][2], false);
+            NeoBackup.applyPending(places(root), stop);
+            final Properties r = NeoBackup.takeResult(root);
+            check(stop.step != null && before.equals(data(root)) && r.getProperty("error") != null
+                            && r.getProperty("partial") == null && new File(r.getProperty("backup")).isFile(),
+                    mode + ": un fallo " + cases[i][3] + " lo deja todo como estaba, byte a byte",
+                    mode + ": un fallo " + cases[i][3] + " deja otra cosa: " + r + " " + data(root));
+        }
+    }
+
+    /** Lo que deja un corte, hecho a mano: lo de la derecha es lo que lee el siguiente arranque. */
+    private static void leftHalfway(final File tmp) throws IOException {
+        final File zip = incoming(new File(tmp, "cortes.zip"));
+        for (final String how : new String[] {"con el zip todavia", "con una carpeta ya devuelta", "sin el zip"}) {
+            final File root = player(new File(tmp, "corte-" + how.hashCode()));
+            final Map<String, String> before = data(root);
+            if (!how.equals("sin el zip")) {
+                NeoBackup.stage(root, zip, NeoBackup.Mode.REPLACE);
+            }
+            aside(root, "decks");
+            aside(root, SETTINGS);
+            write(root, "decks/Coleccion/Nuevo.dck", "a medi");
+            write(root, "neo/cubes/cubo.dck", "cubo");
+            write(root, "neo/avatars/suyo.png", "nuevo");
+            final String[] items = {"file", "neo/avatars/suyo.png", "existed", SETTINGS, "existed", "decks",
+                "existed", "quest", "absent", "neo/cubes", "folder", "neo/cubes"};
+            journal(root, "started", items);
+            if (how.equals("con una carpeta ya devuelta")) {
+                delete(new File(root, "decks"));
+                new File(root, "decks" + ImportJournal.ASIDE).renameTo(new File(root, "decks"));
+            }
+            final boolean pending = NeoBackup.hasPending(root);
+            final Properties halfway = NeoBackup.takeResult(root);
+            NeoBackup.applyPending(places(root));
+            final Properties r = NeoBackup.takeResult(root);
+            check(pending && before.equals(data(root)) && !NeoBackup.hasPending(root)
+                            && r.getProperty("error") != null && r.getProperty("partial") == null,
+                    "un corte a la mitad, " + how + ": al abrir se deshace, y no se vuelve a importar",
+                    "un corte a la mitad, " + how + ", no se deshace: " + r + " " + data(root));
+            check(halfway != null && halfway.getProperty("error") != null && "true".equals(halfway.getProperty("partial"))
+                            && new File(root, "neo/backups").getAbsolutePath().equals(halfway.getProperty("backup")),
+                    "y mientras no se deshace el resultado es a medias, aunque no haya fichero de resultado",
+                    "no avisa de que esta a medias: " + halfway);
+            journal(root, "started", items);
+            NeoBackup.applyPending(places(root));
+            NeoBackup.takeResult(root);
+            check(before.equals(data(root)), "y deshacerlo otra vez no cambia nada",
+                    "deshacer dos veces cambia algo: " + data(root));
+        }
+
+        // Acabo bien y solo faltaba limpiar.
+        final File root = player(new File(tmp, "corte-limpiando"));
+        final Map<String, String> after = data(root);
+        after.put("decks/commander/Los dos.dck", "el del zip");
+        after.keySet().removeAll(java.util.Arrays.asList("decks/commander/Mio.dck", "decks/X.broken-heart.dck", "decks/Vacia/"));
+        NeoBackup.stage(root, zip, NeoBackup.Mode.REPLACE);
+        aside(root, "decks");
+        aside(root, "quest");
+        write(root, "decks/commander/Los dos.dck", "el del zip");
+        write(root, "quest/saves/Mia.dat", "mia");
+        write(root, "quest/saves/Rota.dat.broken-20261226-101112-131", "rota");
+        journal(root, "done", "existed", "decks", "existed", "quest", "existed", SETTINGS, "absent", "neo/avatars");
+        NeoBackup.applyPending(places(root));
+        check(after.equals(data(root)) && NeoBackup.takeResult(root) == null,
+                "un corte limpiando: al abrir se acaba de limpiar, y lo importado se queda",
+                "un corte limpiando acaba mal: " + data(root));
+
+        // Un USB que hoy tiene otra letra, o esta en otro sistema.
+        final File usb = player(new File(tmp, "usb"));
+        final Map<String, String> before = data(usb);
+        aside(usb, "decks");
+        write(usb, "decks/commander/Los dos.dck", "el del zip");
+        write(usb, "neo/avatars/suyo.png", "nuevo");
+        write(usb, ImportJournal.FILE, "started\nroot E:\\NeoForge\\datos\\\nzip 1 1\n"
+                + "file E:\\NeoForge\\datos\\neo\\avatars\\suyo.png\nexisted E:\\NeoForge\\datos\\decks\nend\n");
+        NeoBackup.applyPending(places(usb));
+        check(before.equals(data(usb)) && NeoBackup.takeResult(usb).getProperty("partial") == null,
+                "y si la carpeta de datos ha cambiado de sitio, se deshace igual",
+                "con la carpeta en otro sitio no se deshace: " + data(usb));
+
+        // Un diario que no se entiende. No deberia pasar: se escribe de una vez.
+        final File odd = player(new File(tmp, "ilegible"));
+        final String path = odd.getAbsolutePath() + File.separator;
+        final StringBuilder bad = new StringBuilder();
+        for (final String text : new String[] {"", "started\n", "a medias\nroot " + path + "\nzip 1 1\nend\n",
+            "started\nroot " + path + "\nzip 1 1\nexisted " + path + "quest\nabsent " + path + "dec",
+            "started\nroot " + path + "\nzip 1 1\notra " + path + "decks\nend\n",
+            "started\nroot E:\\datos\\\nzip 1 1\nabsent " + path + "decks\nend\n"}) {
+            NeoBackup.stage(odd, zip, NeoBackup.Mode.REPLACE);
+            aside(odd, "quest");
+            write(odd, ImportJournal.FILE, text);
+            final Map<String, String> now = data(odd);
+            NeoBackup.applyPending(places(odd));
+            final Properties r = NeoBackup.takeResult(odd);
+            if (!now.equals(data(odd)) || r == null || r.getProperty("error") == null || r.getProperty("partial") == null) {
+                bad.append(" [").append(text).append("] ").append(r);
+            }
+            new File(odd, "quest" + ImportJournal.ASIDE).renameTo(new File(odd, "quest"));
+        }
+        check(bad.length() == 0, "con un diario ilegible no se toca nada, no se importa y se avisa",
+                "ha hecho algo con un diario ilegible:" + bad);
+    }
+
+    /** Un fallo o un corte en CADA paso, y no solo en los que se nos ocurren. */
+    private static void everyStep(final File tmp) throws IOException {
+        final File zip = incoming(new File(tmp, "pasos.zip"));
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            final File whole = player(new File(tmp, "entera-" + mode));
+            importar(whole, zip, mode);
+            final Map<String, String> imported = undated(whole);
+            for (final boolean cut : new boolean[] {false, true}) {
+                final StringBuilder bad = new StringBuilder();
+                int n = cut ? 1 : 0; // el primero es antes de tocar nada: no hay corte que valga
+                Stop stop;
+                do {
+                    final File root = player(new File(tmp, "pasos"));
+                    final Map<String, String> before = data(root);
+                    NeoBackup.stage(root, zip, mode);
+                    stop = new Stop("", ++n, cut);
+                    if (cut) {
+                        cutAt(root, stop);
+                    } else {
+                        NeoBackup.applyPending(places(root), stop);
+                    }
+                    if (cut || stop.done) {
+                        NeoBackup.applyPending(places(root));
+                    }
+                    final Properties r = NeoBackup.takeResult(root);
+                    if (r == null || r.getProperty("partial") != null || (r.getProperty("error") == null) != stop.done
+                            || !(stop.done ? imported.equals(undated(root)) : before.equals(data(root)))) {
+                        bad.append(" [").append(stop.step).append("] ").append(r);
+                    }
+                    delete(root);
+                } while (stop.step != null);
+                check(bad.length() == 0 && n > 12,
+                        mode + ": " + (cut ? "un corte" : "un fallo") + " en cualquiera de sus " + (n - 1)
+                                + " pasos deja lo de antes entero o lo importado entero",
+                        mode + ": " + (cut ? "un corte" : "un fallo") + " deja datos a medias en" + bad);
+
+                // El arranque que deshace, y que tambien falla o se corta en cada paso.
+                bad.setLength(0);
+                n = 0;
+                do {
+                    final File root = player(new File(tmp, "pasos"));
+                    final Map<String, String> before = data(root);
+                    NeoBackup.stage(root, zip, mode);
+                    cutAt(root, new Stop("done", 1, true));
+                    stop = new Stop("", ++n, cut);
+                    NeoBackup.applyPending(places(root), stop);
+                    final Properties r = NeoBackup.takeResult(root);
+                    NeoBackup.applyPending(places(root));
+                    if (stop.step != null && r.getProperty("partial") == null || NeoBackup.hasPending(root)
+                            || !before.equals(data(root))) {
+                        bad.append(" [").append(stop.step).append("] ").append(r);
+                    }
+                    delete(root);
+                } while (stop.step != null);
+                check(bad.length() == 0 && n > 6,
+                        mode + ": y si " + (cut ? "se corta" : "falla") + " tambien al deshacer, en cualquiera de sus "
+                                + (n - 1) + " pasos, lo acaba el siguiente arranque",
+                        mode + ": deshacer no se puede repetir en" + bad);
+            }
+        }
+    }
+
+    private static void unfinishedUndo(final File tmp) throws IOException {
+        final File zip = incoming(new File(tmp, "sin-acabar.zip"));
+        final File root = player(new File(tmp, "sin-acabar"));
+        final Map<String, String> before = data(root);
+        NeoBackup.stage(root, zip, NeoBackup.Mode.REPLACE);
+        NeoBackup.applyPending(places(root), new NeoBackup.Probe() {
+            @Override
+            void at(final String step) throws IOException {
+                if (step.equals("done") || step.equals("back " + new File(root, "decks").getAbsolutePath())) {
+                    throw new IOException("fallo de prueba en " + step);
+                }
+            }
+        });
+        final Properties r = NeoBackup.takeResult(root);
+        check("true".equals(r.getProperty("partial")) && new File(r.getProperty("backup")).isFile()
+                        && "mio".equals(read(root, "decks" + ImportJournal.ASIDE + "/commander/Mio.dck")),
+                "si algo no vuelve a su sitio se avisa, con la copia previa, y lo apartado sigue ahi",
+                "un deshacer a medias no avisa: " + r + " " + data(root));
+        // El jugador no hace caso y sigue jugando con lo que si habia vuelto.
+        write(root, "quest/saves/Mia.dat", "mia, un dia despues");
+        write(root, "neo/cubes/cubo.dck", "otro cubo");
+        before.put("quest/saves/Mia.dat", "mia, un dia despues");
+        before.put("neo/cubes/", "");
+        before.put("neo/cubes/cubo.dck", "otro cubo");
+        NeoBackup.applyPending(places(root));
+        check(before.equals(data(root)), "al volver a abrir vuelve el resto, sin tocar lo jugado mientras tanto",
+                "acabar de deshacer ha tocado lo que ya estaba en su sitio: " + data(root));
+
+        // Importo bien, no se pudo limpiar, y el jugador prepara otro zip.
+        final File other = zip(new File(tmp, "otro.zip"), "data/decks/Otro.dck", "otro", NeoBackup.MANIFEST, "format=1\n");
+        for (final boolean locked : new boolean[] {true, false}) {
+            final File d = player(new File(tmp, "sin-limpiar-" + locked));
+            final File old = new File(d, "decks" + ImportJournal.ASIDE);
+            NeoBackup.stage(d, zip, NeoBackup.Mode.REPLACE);
+            NeoBackup.applyPending(places(d), new Stop("delete " + old.getAbsolutePath(), 1, false));
+            final Properties first = NeoBackup.takeResult(d);
+            NeoBackup.stage(d, other, NeoBackup.Mode.ADD);
+            NeoBackup.applyPending(places(d), new Stop(locked ? "delete " + old.getAbsolutePath() : "nunca", 1, false));
+            final Properties second = NeoBackup.takeResult(d);
+            check(first.getProperty("error") == null && old.exists() == locked && !new File(d, NeoBackup.PENDING).exists()
+                            && (second.getProperty("error") == null) == !locked && second.getProperty("partial") == null
+                            && new File(d, "decks/Otro.dck").exists() == !locked
+                            && "el del zip".equals(read(d, "decks/commander/Los dos.dck")),
+                    locked ? "con restos de otra importacion que no se dejan borrar, no se importa encima"
+                            : "y si ya se dejan, se limpian y se importa el zip nuevo",
+                    "restos de otra importacion (" + locked + "): " + first + " " + second + " " + data(d));
+        }
+    }
+
+    private static void refusals(final File tmp) throws IOException {
+        final String[] settings = {SETTINGS, SETTINGS + ".bak"};
+        final String manifest = NeoBackup.MANIFEST;
+        final File zip = incoming(new File(tmp, "no.zip"));
+        final File lineBreak = zip(new File(tmp, "salto.zip"),
+                "data/decks/Bueno.dck", "x", "data/decks/a\nb.dck", "x", manifest, "format=1\n");
+        final File badSettings = zip(new File(tmp, "ajustes-rotos.zip"),
+                "data/decks/Bueno.dck", "x", "data/" + SETTINGS, "aiProfile=Reckless\nmio=\\u00", manifest, "format=1\n");
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            for (final String f : new String[] {"decks", "neo/cubes", "adventure", SETTINGS}) {
+                final File root = player(new File(tmp, "apartado-" + mode + f.hashCode()));
+                write(root, f + ImportJournal.ASIDE + (f.equals(SETTINGS) ? "" : "/Unica.dck"), "la unica copia");
+                refused(root, zip, mode, "hay un " + f + ImportJournal.ASIDE + " y no se sabe de que es");
+            }
+            final File zeros = player(new File(tmp, "ceros-" + mode));
+            write(zeros, SETTINGS, "\0\0\0\0\0\0\0\0");
+            refused(zeros, zip, mode, "no se pueden leer sus ajustes");
+            final File copy = player(new File(tmp, "copia-ceros-" + mode));
+            new File(copy, SETTINGS).delete();
+            write(copy, SETTINGS + ".bak", "");
+            refused(copy, zip, mode, "solo queda la copia de sus ajustes, y no se puede leer");
+            refused(player(new File(tmp, "salto-" + mode)), lineBreak, mode, "el zip trae un nombre con un salto de linea");
+            refused(player(new File(tmp, "rotos-" + mode)), badSettings, mode, "los ajustes del zip estan cortados");
+            final File full = player(new File(tmp, "sin-copia-" + mode));
+            write(full, "neo/backups", "aqui no se puede escribir la copia previa");
+            refused(full, zip, mode, "no se puede guardar la copia previa");
+
+            // Como al arrancar el juego: si solo queda la copia, valen los de la copia.
+            final File only = player(new File(tmp, "solo-copia-" + mode));
+            new File(only, SETTINGS).delete();
+            writeProps(only, SETTINGS + ".bak", "mio", "de la copia", "aiProfile", "Cautious");
+            final Properties r = importar(only, zip, mode);
+            final Properties p = readProps(only, SETTINGS);
+            check(r.getProperty("error") == null && "de la copia".equals(p.getProperty("mio")) && "1".equals(p.getProperty("nuevo"))
+                            && (mode == NeoBackup.Mode.ADD ? "Cautious" : "Reckless").equals(p.getProperty("aiProfile")),
+                    mode + ": si solo queda la copia de sus ajustes, se funde con ella",
+                    mode + ": con solo la copia de sus ajustes: " + r + " " + p);
+            check(p.equals(readProps(only, settings[1])),
+                    mode + ": y la copia queda como los ajustes nuevos, para que no vuelvan los de antes",
+                    mode + ": la copia de los ajustes es otra: " + readProps(only, settings[1]));
+        }
+    }
+
+    private static void refused(final File root, final File zip, final NeoBackup.Mode mode, final String why)
+            throws IOException {
+        final Map<String, String> before = data(root);
+        final Properties r = importar(root, zip, mode);
+        final String[] copies = new File(root, NeoBackup.BACKUPS).list();
+        check(before.equals(data(root)) && r.getProperty("error") != null && r.getProperty("partial") == null
+                        && (copies == null || copies.length == 0),
+                mode + ": no se importa si " + why + ", y no cambia nada",
+                mode + ": " + why + ": " + r + " " + data(root));
+    }
+
+    /** Lo de este equipo que no va en ninguna copia: ni sale en el zip, ni entra de uno, ni se pierde. */
+    private static void ownFiles(final File tmp) throws IOException {
+        final String broken = "quest/saves/Rota.dat.broken-20261226-101112-131";
+        final File root = player(new File(tmp, "propios"));
+        write(root, ImportJournal.FILE, "x");
+        write(root, "decks/a.dck" + ImportJournal.ASIDE, "x");
+        write(root, "decks/Icon\r", "x");
+        final File out = new File(tmp, "propios.zip");
+        NeoBackup.export(places(root), out, true, "1", "linux");
+        final java.util.Set<String> in = names(out);
+        check(in.contains("data/decks/X.broken-heart.dck") && !in.contains("data/" + broken)
+                        && !in.contains("data/decks/Icon\r") && !in.contains("data/" + ImportJournal.FILE)
+                        && !in.toString().contains(ImportJournal.ASIDE),
+                "lo apartado y el diario no van en una copia, y un mazo llamado X.broken-heart si",
+                "una copia lleva lo que no debe, o le falta un mazo: " + in);
+        new File(root, ImportJournal.FILE).delete();
+        final Properties r = importar(root, zip(new File(tmp, "propios-2.zip"),
+                "data/" + ImportJournal.FILE, "malo", "data/decks/b.dck" + ImportJournal.ASIDE, "malo",
+                "data/quest/saves/Otra.dat.broken-20261226-101112-131", "malo", "data/decks/Icon\r", "malo",
+                "data/quest/saves/Suya.dat", "suya", "data/decks/Suyo.dck", "suyo",
+                "adventure/Otro/slot2.sav", "su aventura", NeoBackup.MANIFEST, "format=1\n"), NeoBackup.Mode.REPLACE);
+        check(r.getProperty("error") == null && !data(root).containsValue("malo")
+                        && new File(root, "decks/Suyo.dck").isFile() && !new File(root, "decks/commander").exists(),
+                "ni los escribe una importacion, y lo demas si", "ha escrito lo que no debe: " + r + " " + data(root));
+        check("{\"mia\":true}".equals(read(root, "adventure/settings.json")) && new File(root, "adventure/Otro/slot2.sav").isFile()
+                        && !new File(root, "adventure/Shandalar").exists(),
+                "Reemplazar deja la configuracion de la Aventura de este equipo",
+                "Reemplazar ha perdido la configuracion de la Aventura: " + data(root));
+        check(new File(root, broken).isFile() && "rota".equals(read(root, broken)),
+                "y lo que el juego aparto por ilegible, que no esta en ninguna copia",
+                "Reemplazar ha perdido una partida apartada: " + data(root));
+    }
+
+    /** Una carpeta enlazada a otro sitio: lo de alli no es de aqui. */
+    private static void links(final File tmp) throws IOException {
+        final File zip = incoming(new File(tmp, "enlaces.zip"));
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            final File there = new File(tmp, "otro-disco-" + mode);
+            write(there, "Lejos.dck", "lejos");
+            final File root = player(new File(tmp, "enlaces-" + mode));
+            final File dead = player(new File(tmp, "enlace-roto-" + mode));
+            delete(new File(root, "quest"));
+            try {
+                Files.createSymbolicLink(new File(root, "quest").toPath(), there.toPath());
+                Files.createSymbolicLink(new File(root, "decks/Fuera").toPath(), there.toPath());
+                Files.createSymbolicLink(new File(dead, "decks/Roto.dck").toPath(), new File(tmp, "no-existe").toPath());
+            } catch (final IOException | UnsupportedOperationException e) {
+                System.out.println("  [--]   sin permiso para crear enlaces: esos casos no se prueban");
+                return;
+            }
+            final Map<String, String> before = data(root);
+            final Map<String, String> far = tree(there);
+            NeoBackup.stage(root, zip, mode);
+            NeoBackup.applyPending(places(root), new Stop("done", 1, false));
+            NeoBackup.takeResult(root);
+            check(before.equals(data(root)) && far.equals(tree(there)),
+                    mode + ": al deshacer, un enlace vuelve como enlace y lo del otro lado sigue como estaba",
+                    mode + ": deshacer con enlaces: " + tree(there) + " " + data(root));
+            final Properties r = importar(root, zip, mode);
+            check(r.getProperty("error") == null && "lejos".equals(read(there, "Lejos.dck"))
+                            && "suya".equals(read(root, "quest/saves/Suya.dat"))
+                            && new File(there, "saves").exists() == (mode == NeoBackup.Mode.ADD),
+                    mode + ": y al importar no se borra nada de alli",
+                    mode + ": importar con enlaces: " + r + " " + tree(there) + " " + data(root));
+            refused(dead, zip, mode, "un enlace roto no deja hacer la copia previa");
+        }
+    }
+
+    private static void aside(final File root, final String what) {
+        new File(root, what).renameTo(new File(root, what + ImportJournal.ASIDE));
+    }
+
+    /** Un diario escrito a mano: tipo, ruta, tipo, ruta... */
+    private static void journal(final File root, final String state, final String... items) throws IOException {
+        final File zip = new File(root, NeoBackup.PENDING);
+        final StringBuilder s = new StringBuilder(state).append("\nroot ").append(root.getAbsolutePath())
+                .append(File.separator).append("\nzip ").append(zip.length()).append(' ').append(zip.lastModified()).append('\n');
+        for (int i = 0; i + 1 < items.length; i += 2) {
+            s.append(items[i]).append(' ').append(new File(root, items[i + 1]).getAbsolutePath()).append('\n');
+        }
+        write(root, ImportJournal.FILE, s.append("end\n").toString());
+    }
+
+    // ------------------------------------------------------------------
 
     /** La Aventura dentro de la carpeta de datos, como en la version portable. */
     private static NeoBackup.Places places(final File root) {
@@ -352,7 +812,9 @@ public final class BackupCheck {
     }
 
     private static void tree(final File f, final String name, final Map<String, String> out) throws IOException {
-        if (f.isFile()) {
+        if (Files.isSymbolicLink(f.toPath())) {
+            out.put(name, "-> " + Files.readSymbolicLink(f.toPath()));
+        } else if (f.isFile()) {
             out.put(name, new String(Files.readAllBytes(f.toPath()), StandardCharsets.ISO_8859_1));
         } else if (f.isDirectory()) {
             out.put(name + "/", "");
