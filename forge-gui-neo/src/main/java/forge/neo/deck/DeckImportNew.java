@@ -54,8 +54,8 @@ public final class DeckImportNew {
      */
     public static Result apply(final DeckContext where, final Deck loaded, final String fallbackName,
                                final String url) {
-        final String base = loaded.getName() != null && !loaded.getName().isBlank()
-                ? loaded.getName() : fallbackName;
+        final String base = DeckNames.clean(loaded.getName() != null && !loaded.getName().isBlank()
+                ? loaded.getName() : fallbackName);
         final DeckEditor editor = DeckEditor.createNew(where, base);
         editor.setName(editor.freeName(base));
 

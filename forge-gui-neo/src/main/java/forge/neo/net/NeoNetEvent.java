@@ -1,11 +1,14 @@
 package forge.neo.net;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
 import forge.card.DraftOptions;
 import forge.deck.Deck;
 import forge.deck.DeckProxy;
+import forge.deck.io.DeckSerializer;
+import forge.deck.io.DeckStorage;
 import forge.gamemodes.limited.BoosterDraft;
 import forge.gamemodes.limited.LimitedPoolType;
 import forge.gamemodes.match.GameLobby;
@@ -13,7 +16,9 @@ import forge.gamemodes.net.EventFormat;
 import forge.gamemodes.net.NetworkEvent;
 import forge.gamemodes.net.NetworkEventView;
 import forge.gamemodes.net.server.ServerGameLobby;
+import forge.localinstance.properties.ForgeConstants;
 import forge.model.FModel;
+import forge.neo.deck.DeckNames;
 
 /**
  * El draft y el sellado en red, envueltos.
@@ -262,6 +267,13 @@ public final class NeoNetEvent {
      * nada y la sala te deja sentarte con lo que sea. El anfitrion las tiene;
      * el invitado recibe el mazo ya etiquetado desde el servidor, asi que solo
      * se ponen si faltan.
+     *
+     * <p>El nombre lo pone el anfitrion, asi que se limpia. Si ese fichero es de
+     * OTRO evento, este es el "(2)": dos del mismo producto el mismo dia se
+     * llaman igual, y el segundo pisaba al primero. El mismo pool, si llega otra
+     * vez, vuelve a su fichero. El nombre se le cambia al propio mazo y no a una
+     * copia porque quien llama lo abre despues en el constructor, que busca su
+     * fichero por el nombre (26-12-2026).
      */
     public static void savePool(final Deck pool, final NetworkEvent event) {
         if (pool == null) {
@@ -270,7 +282,23 @@ public final class NeoNetEvent {
         if (event != null && eventIdOf(pool) == null) {
             NetworkEvent.setEventTags(pool, event);
         }
+        final String clean = DeckNames.clean(pool.getName());
+        String name = clean;
+        for (int n = 2; isFileOfAnotherEvent(name, eventIdOf(pool)); n++) {
+            name = clean + " (" + n + ")";
+        }
+        pool.setName(name);
         FModel.getDecks().getNetworkEventDecks().add(pool);
+    }
+
+    /**
+     * Se mira el disco y no el almacen: esto corre fuera del hilo de la
+     * interfaz, que a la vez puede estar metiendo ahi los mazos de los bots.
+     */
+    private static boolean isFileOfAnotherEvent(final String name, final String eventId) {
+        final Deck there = DeckSerializer.fromFile(new File(ForgeConstants.DECK_NET_EVENT_DIR,
+                new Deck(name).getBestFileName() + DeckStorage.FILE_EXTENSION));
+        return there != null && (eventId == null || !eventId.equals(eventIdOf(there)));
     }
 
     /**
