@@ -103,6 +103,7 @@ public final class ImageScaleCheck {
         savingOverAnImage();
         failedDownloads();
         planesInEveryQuality();
+        turkishCodes();
         // 10. La imagen de relleno de Scryfall ("Localized Image Not
         //     Available"), 24-11-2026. Ver forge.neo.card.LocalizedPlaceholder.
         localizedPlaceholders();
@@ -351,6 +352,24 @@ public final class ImageScaleCheck {
             if (root != null) {
                 deleteTree(root);
             }
+        }
+    }
+
+    /**
+     * En un equipo en turco, la I en minusculas pierde el punto, y las
+     * expansiones que la llevan no salian en Scryfall (26-12-2026).
+     */
+    private static void turkishCodes() {
+        final Locale before = Locale.getDefault();
+        try {
+            Locale.setDefault(new Locale("tr", "TR"));
+            // Como lo da el motor: CardEdition.getScryfallCode().
+            final String engine = "MID".toLowerCase();
+            final String code = forge.neo.card.ArtHdScan.asciiCode(engine);
+            check(!"mid".equals(engine) && "mid".equals(code),
+                    "en turco el motor da \"" + engine + "\" por MID, y a Scryfall se le pide \"" + code + "\"");
+        } finally {
+            Locale.setDefault(before);
         }
     }
 
