@@ -4050,7 +4050,18 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             // Sin partida detras (maqueta, o aun montandose): al menu y ya. Si
             // se estaba montando, quien la lanzo se entera (TableBinder.Abandon).
             if (b != null) {
+                if (!b.abandonBeforeStart()) {
+                    // Ha empezado en este instante, en su hilo: ya tiene interfaz,
+                    // y se sale como de cualquier partida en marcha.
+                    leaveMatch(action);
+                    return;
+                }
                 b.fireAbandoned(TableBinder.Abandon.BEFORE_START);
+                // Como en abandonMatch: esa mesa ya no es de nadie, y el hilo
+                // que la montaba no puede mover al jugador cuando vuelva.
+                abandonedBinder = b;
+                binder = null;
+                runAtStake = false;
             }
             showHome();
         }
@@ -4151,6 +4162,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         leaving.fireAbandoned(crashed ? TableBinder.Abandon.CRASH : TableBinder.Abandon.QUIT);
         abandonedBinder = leaving;
         binder = null;
+        runAtStake = false;
         showHome();
     }
 

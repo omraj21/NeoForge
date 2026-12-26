@@ -54,6 +54,7 @@ public class TableBinder {
      */
     private volatile NeoMatchUI matchUi;
 
+    /** Red, repeticiones y Aventura. Lo que se puede dejar a medio montar: {@link #claimStart}. */
     public void setMatchUi(final NeoMatchUI ui) {
         this.matchUi = ui;
     }
@@ -118,6 +119,40 @@ public class TableBinder {
     /** Si esta mesa se ha dejado a la fuerza (ver {@link Abandon}). */
     public boolean isAbandoned() {
         return abandoned;
+    }
+
+    /**
+     * La partida va a empezar YA: lo pide quien la lanza, justo antes de
+     * {@code startMatch}. Este y {@link #abandonBeforeStart()} deciden entre los
+     * dos si ha empezado o se ha dejado antes, y solo gana uno: son hilos
+     * distintos, y mirando nada mas que {@link #isAbandoned()} la partida podia
+     * empezar igual y jugarse sola detras del menu (26-12-2026).
+     *
+     * <p>Por eso la interfaz se pone aqui y no al montar la mesa: tenerla ES
+     * haber empezado.
+     *
+     * @return false si el jugador ya se ha ido, y entonces no se empieza
+     */
+    public synchronized boolean claimStart(final NeoMatchUI ui) {
+        if (abandoned) {
+            return false;
+        }
+        matchUi = ui;
+        return true;
+    }
+
+    /**
+     * El jugador se va y la partida aun se esta montando. Lo llama {@code NeoApp}.
+     *
+     * @return false si ya ha empezado: {@link #getMatchUi()} es a quien hay que
+     *         pedirle que la cierre
+     */
+    public synchronized boolean abandonBeforeStart() {
+        if (matchUi != null) {
+            return false;
+        }
+        abandoned = true;
+        return true;
     }
 
     /** Lo llama {@code NeoApp} al dejar esta mesa a la fuerza. */

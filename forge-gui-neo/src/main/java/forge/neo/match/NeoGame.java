@@ -410,8 +410,6 @@ public final class NeoGame {
         if (binder != null) {
             gui.setBinder(binder);
             gui.setTable(binder.getTable());
-            // El menu de pausa necesita poder decirle "sal de aqui".
-            binder.setMatchUi(gui);
         }
         // Chaos Orb con la errata de Old School, solo en Old School (ChaosOrbErrata).
         ChaosOrbErrata.forFormat(format);
@@ -539,6 +537,13 @@ public final class NeoGame {
         // FModel.getPreferences() y nadie la habria vuelto a mirar.
         applyNeoRules(rules);
 
+        // El menu de pausa necesita poder decirle "sal de aqui": desde ya. Y si
+        // el jugador se ha ido mientras se montaba, no se empieza.
+        if (binder != null && !binder.claimStart(gui)) {
+            forge.neo.look.NeoLook.setDeckInPlay(null);
+            return notStarted(gui);
+        }
+
         if (mode == NeoMatchUI.Mode.OBSERVE) {
             // Abajo, el asiento que juega TU mazo: el ultimo que lo recibe (los
             // de delante llevan los de los rivales). El motor numera los
@@ -626,6 +631,13 @@ public final class NeoGame {
         return out;
     }
 
+    /** La mesa se dejo antes de empezar ({@link TableBinder#claimStart}): no se ha jugado nada. */
+    private static Result notStarted(final NeoMatchUI gui) {
+        System.out.println("  The table was left before the game started: it is not played.");
+        gui.shutdown();
+        return new Result(false, 0, 0, null, gui.getExitAction(), -1);
+    }
+
     /**
      * Juega un puzzle.
      *
@@ -655,7 +667,6 @@ public final class NeoGame {
         if (binder != null) {
             gui.setBinder(binder);
             gui.setTable(binder.getTable());
-            binder.setMatchUi(gui);
         }
 
         ChaosOrbErrata.forFormat(null); // no es Old School: Chaos Orb del Oracle
@@ -705,6 +716,9 @@ public final class NeoGame {
 
         final GameRules rules = new GameRules(GameType.Puzzle);
         rules.setGamesPerMatch(1);
+        if (binder != null && !binder.claimStart(gui)) {
+            return notStarted(gui);
+        }
         match.startMatch(rules, null, players, human, gui);
 
         boolean completed = false;
@@ -766,7 +780,6 @@ public final class NeoGame {
         if (binder != null) {
             gui.setBinder(binder);
             gui.setTable(binder.getTable());
-            binder.setMatchUi(gui);
         }
         // La leccion se engancha a la partida AQUI y no esperando a que
         // aparezca: es el unico momento en que ya existe el NeoMatchUI y
@@ -798,6 +811,9 @@ public final class NeoGame {
 
         final GameRules rules = new GameRules(GameType.Puzzle);
         rules.setGamesPerMatch(1);
+        if (binder != null && !binder.claimStart(gui)) {
+            return notStarted(gui);
+        }
         match.startMatch(rules, null, players, human, gui);
 
         boolean completed = false;
