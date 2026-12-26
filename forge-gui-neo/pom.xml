@@ -29,6 +29,20 @@
         <neo.buildTime>${maven.build.timestamp}</neo.buildTime>
     </properties>
 
+    <!-- La trae forge-gui; aqui solo se sube de version. La 1.10.2 tiene
+         fallos conocidos al descomprimir lo que llega de otros jugadores
+         (CVE-2026-106452) y al sacar la libreria nativa a la carpeta
+         temporal (CVE-2026-106451). Fuera cuando Forge traiga la 1.11.4. -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>at.yawk.lz4</groupId>
+                <artifactId>lz4-java</artifactId>
+                <version>1.11.4</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
         <!-- Motor de Forge: se consume, nunca se modifica -->
         <dependency>
