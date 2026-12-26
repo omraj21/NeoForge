@@ -1034,9 +1034,6 @@ public final class NeoQuestCup {
         }
     }
 
-    /** Si la ultima vez se cerro el juego a mitad de una ronda (para decirlo una vez). */
-    private static boolean interruptedNotice;
-
     /**
      * Si el juego se cerro a mitad de una partida del torneo, la ronda se
      * repite: se borra la marca y ya. Lo llaman las dos pantallas del torneo
@@ -1053,11 +1050,16 @@ public final class NeoQuestCup {
         return false;
     }
 
-    /** El aviso de {@link #settleInterrupted}, una sola vez. */
-    public static synchronized boolean takeInterruptedNotice() {
-        final boolean was = interruptedNotice;
-        interruptedNotice = false;
-        return was;
+    /**
+     * El aviso de que la ronda a medias contaba como perdida. Desde el
+     * 29-11-2026 se repite ({@link #settleInterrupted}) y no hay nada que avisar.
+     *
+     * @return siempre false
+     * @deprecated se queda solo por la pantalla de Android, que puede llamarlo
+     */
+    @Deprecated
+    public static boolean takeInterruptedNotice() {
+        return false;
     }
 
     /**

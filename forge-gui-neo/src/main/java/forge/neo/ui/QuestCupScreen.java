@@ -88,12 +88,6 @@ public class QuestCupScreen extends StackPane {
 
         final VBox body = new VBox(16);
         body.setPadding(new Insets(8, 30, 8, 30));
-        if (NeoQuestCup.takeInterruptedNotice()) {
-            final Label closed = new Label(NeoText.get("cup.interrupted"));
-            closed.getStyleClass().add("home-subtitle");
-            closed.setWrapText(true);
-            body.getChildren().add(closed);
-        }
         final List<Node> left = new ArrayList<>();
         Button primary = null;
         switch (stage) {

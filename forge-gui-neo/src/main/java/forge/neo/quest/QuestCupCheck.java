@@ -222,7 +222,7 @@ public final class QuestCupCheck {
                 "si el motor revienta, la ronda se puede repetir");
         NeoQuestCup.startPlaying();
         ok &= check(!NeoQuestCup.settleInterrupted() && NeoQuestCup.stage() == NeoQuestCup.Stage.PLAYING
-                && !NeoQuestCup.takeInterruptedNotice() && !NeoQuestCup.settleInterrupted(),
+                && !NeoQuestCup.settleInterrupted(),
                 "cerrar el juego a mitad de una ronda: la ronda se repite, sin aviso de perdida");
         NeoQuestCup.dismiss();
         NeoQuestCup.pay();
