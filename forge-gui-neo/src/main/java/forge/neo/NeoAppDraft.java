@@ -407,7 +407,11 @@ final class NeoAppDraft {
         layer.getChildren().add(TextDialog.line("Draft terminado",
                 "Ponle nombre. Lo vas a llevar hasta que se rompa.", suggested,
                 name -> {
-                    final String chosen = name == null || name.isBlank() ? suggested : name.trim();
+                    // Siempre es un evento nuevo: con el nombre de otro, lo
+                    // pisaba entero (su mazo y sus rivales). Se lleva un " (2)".
+                    final String chosen = forge.neo.deck.DeckNames.free(
+                            forge.neo.draft.DraftRun.Kind.DRAFT.storage(),
+                            name == null || name.isBlank() ? suggested : name.trim());
                     draft.save(chosen);
                     if (season != null) {
                         season.attach(chosen, draft);
@@ -419,11 +423,13 @@ final class NeoAppDraft {
                 () -> {
                     // Cancelar tambien guarda: 45 picks no se tiran por un
                     // click en el sitio equivocado.
-                    draft.save(suggested);
+                    final String chosen = forge.neo.deck.DeckNames.free(
+                            forge.neo.draft.DraftRun.Kind.DRAFT.storage(), suggested);
+                    draft.save(chosen);
                     if (season != null) {
-                        season.attach(suggested, draft);
+                        season.attach(chosen, draft);
                     }
-                    final forge.neo.draft.DraftRun run = forge.neo.draft.DraftRun.of(suggested);
+                    final forge.neo.draft.DraftRun run = forge.neo.draft.DraftRun.of(chosen);
                     run.makeCurrent();
                     showDraftRun(run);
                 }));

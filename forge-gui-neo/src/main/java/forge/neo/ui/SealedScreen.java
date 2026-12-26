@@ -158,8 +158,10 @@ public class SealedScreen extends BorderPane {
         go.getStyleClass().add("btn-primary");
         go.setMinWidth(Region.USE_PREF_SIZE);
         go.setOnAction(e -> {
-            final String n = name.getText() == null || name.getText().isBlank()
-                    ? NeoSealed.nextName() : name.getText().trim();
+            // Con el nombre de otro sellado, lo pisaba entero: se lleva un " (2)".
+            final String n = forge.neo.deck.DeckNames.free(forge.neo.draft.DraftRun.Kind.SEALED.storage(),
+                    name.getText() == null || name.getText().isBlank()
+                            ? NeoSealed.nextName() : name.getText().trim());
             if (mode == Mode.JUMPSTART) {
                 if (jsProduct != null) {
                     actions.createJumpstart(n, jsProduct, jsFirst, jsSecond);

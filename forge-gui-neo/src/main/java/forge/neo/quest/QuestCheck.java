@@ -120,6 +120,7 @@ public final class QuestCheck {
         ok &= checkTableRivalSets();
         ok &= checkRename();
         ok &= checkNewName();
+        ok &= checkPreconTwice();
         ok &= checkKept();
         ok &= checkUpgradeLevels();
         System.out.println();
@@ -3765,6 +3766,67 @@ public final class QuestCheck {
             System.out.printf(Locale.ROOT, "  [%s] el suyo al renombrarla: %s | con otras mayusculas: %s | uno libre: %s%n",
                     allowed ? "OK " : "MAL", itself, itselfOtherCase, free);
             return refused && allowed;
+        } finally {
+            NeoQuest.delete(name);
+        }
+    }
+
+    /**
+     * El mismo preconstruido comprado dos veces (26-12-2026): el segundo
+     * machacaba el primero, con lo que le hubieras cambiado. Tienen que quedar
+     * los dos, pagando y quitando del mostrador lo mismo que antes.
+     */
+    private static boolean checkPreconTwice() {
+        System.out.println("  --- El mismo preconstruido, dos veces ---");
+        final String name = "neo-questcheck-precon";
+        NeoQuest.delete(name);
+        try {
+            final List<Deck> starters = NeoQuest.starterDecks(NeoQuest.Modalidad.ESTANDAR);
+            NeoQuest.start(name, NeoQuest.Modalidad.ESTANDAR, NeoQuest.Dificultad.NORMAL,
+                    starters.isEmpty() ? null : starters.get(0));
+            final forge.util.storage.IStorage<Deck> mine = NeoQuest.engine().getMyDecks();
+            forge.item.PreconDeck precon = null;
+            for (final forge.item.PreconDeck p : forge.gamemodes.quest.QuestController.getPrecons()) {
+                if (!mine.contains(p.getName())) {
+                    precon = p;
+                    break;
+                }
+            }
+            if (precon == null) {
+                System.out.println("  [MAL] ningun preconstruido que comprar");
+                return false;
+            }
+            final int price = NeoQuestShop.priceOfItem(precon);
+            final forge.util.ItemPool<forge.item.InventoryItem> shop = NeoQuest.engine().getAssets().getShopList();
+            shop.add(precon, 3);
+            final int stock = shop.count(precon);
+            NeoQuest.engine().getAssets().addCredits(price * 2L);
+            final long credits = NeoQuest.credits();
+            final int cards = NeoQuest.collectionSize();
+
+            final NeoQuestShop.Opened first = NeoQuestShop.buyPrecon(precon);
+            final Deck changed = mine.get(precon.getName());
+            final int whole = changed == null ? 0 : changed.getMain().countAll();
+            if (changed != null) {
+                changed.getMain().clear();
+            }
+            final int added = NeoQuest.collectionSize() - cards;
+            final NeoQuestShop.Opened second = NeoQuestShop.buyPrecon(precon);
+
+            final Deck copy = mine.get(precon.getName() + " (2)");
+            final boolean both = whole > 0 && mine.get(precon.getName()) == changed && changed.getMain().isEmpty()
+                    && copy != null && copy.getMain().countAll() == whole;
+            System.out.printf(Locale.ROOT, "  [%s] \"%s\": el primero sigue con sus cambios y el segundo es \"%s\"%n",
+                    both ? "OK " : "MAL", precon.getName(), copy == null ? "(ninguno)" : copy.getName());
+
+            final long paid = credits - NeoQuest.credits();
+            final int addedTwice = NeoQuest.collectionSize() - cards;
+            final int left = shop.count(precon);
+            final boolean fair = first != null && second != null && paid == price * 2L
+                    && added > 0 && addedTwice == added * 2 && left == stock - 2 && QuestPurchases.count(precon) == 2;
+            System.out.printf(Locale.ROOT, "  [%s] pagado %d de %d | cartas %d y %d | quedan %d de %d en la tienda%n",
+                    fair ? "OK " : "MAL", paid, price * 2L, added, addedTwice - added, left, stock);
+            return both && fair;
         } finally {
             NeoQuest.delete(name);
         }
