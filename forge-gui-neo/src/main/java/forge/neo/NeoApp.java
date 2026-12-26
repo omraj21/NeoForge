@@ -5300,6 +5300,9 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             } finally {
                 final NeoMatchUI.Exit decided = exit;
                 Platform.runLater(() -> {
+                    if (leftBehind(liveBinder)) {
+                        return;
+                    }
                     binder = null;
                     if (decided == NeoMatchUI.Exit.RESTART) {
                         startPuzzle(puzzle);
@@ -5310,6 +5313,13 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             }
         }, "Game-neo-launcher");
         engine.setDaemon(true);
+        // Si el motor no va a contestar, se suelta al hilo que lo espera; si no
+        // llego a empezar, vuelve solo.
+        liveBinder.setOnAbandoned(why -> {
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                engine.interrupt();
+            }
+        });
         engine.start();
     }
 

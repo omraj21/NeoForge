@@ -689,9 +689,14 @@ public final class NeoGame {
                 }
             }
         }));
-        match.setEndGameHook(() -> puzzle.savePuzzleSolve(
-                match.getGame() != null && match.getGame().getOutcome() != null
-                        && match.getGame().getOutcome().isWinner(GamePlayerUtil.getGuiPlayer())));
+        match.setEndGameHook(() -> {
+            // Dejado a la fuerza: si el motor acaba despues, ya no es del jugador.
+            if (binder != null && binder.isAbandoned()) {
+                return;
+            }
+            puzzle.savePuzzleSolve(match.getGame() != null && match.getGame().getOutcome() != null
+                    && match.getGame().getOutcome().isWinner(GamePlayerUtil.getGuiPlayer()));
+        });
 
         final List<RegisteredPlayer> players = new ArrayList<>();
         final RegisteredPlayer human = new RegisteredPlayer(new Deck())
