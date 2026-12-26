@@ -4037,6 +4037,14 @@ public class NeoApp extends Application implements SettingsPanel.Host {
     /** Le pide a la partida en curso que se cierre. */
     void leaveMatch(final forge.neo.match.NeoMatchUI.Exit action) {
         final TableBinder b = binder;
+        if (b != null && crashedBinder == b) {
+            // El motor de esta mesa ya se ha roto: no hay a quien pedirle que la
+            // cierre. Y si se rompio DESPUES de pedir salir, el vigilante salto con
+            // el aviso delante, no hizo nada y no vuelve a saltar: "Salir" ya no
+            // sacaba de aqui (26-12-2026).
+            abandonMatch(b, true);
+            return;
+        }
         final forge.neo.match.NeoMatchUI ui = b == null ? null : b.getMatchUi();
         if (ui != null) {
             table.setPrompt(forge.neo.NeoText.get("app.closing"));
