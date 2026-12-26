@@ -10,9 +10,14 @@ import forge.deck.Deck;
 import forge.game.Game;
 import forge.game.GameRules;
 import forge.game.GameType;
+import forge.game.Match;
+import forge.game.card.Card;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.gamemodes.match.HostedMatch;
+import forge.item.PaperCard;
+import forge.item.PaperToken;
+import forge.model.FModel;
 import forge.neo.tutorial.TutorialState;
 
 /**
@@ -121,11 +126,41 @@ public final class FriendlyCheck {
         check("y lo cuenta como apartado", FriendlyAttacks.sparedCount() > sparedBefore);
         check("desarmado al acabar", FriendlyAttacks.armedLevel() == FriendlyAttacks.NORMAL);
 
+        // En otra partida: en la de arriba cambiarian cuanto amenaza cada uno.
+        tokens(new Match(rules, players, "fichas").createGame());
+
         gui.shutdown();
         System.out.printf(Locale.ROOT, "%n  %d bien, %d mal%n", passed, failed);
         if (failed > 0) {
             throw new IllegalStateException(failed + " comprobacion(es) de la IA amable han fallado");
         }
+    }
+
+    /**
+     * "Atacar con todo, menos las fichas": en equipo los dos declaran en el
+     * mismo combate, y cada uno retira solo las que declara el
+     * ({@link NeoMatchUI#tokensDeclaredBy}).
+     */
+    private static void tokens(final Game game) {
+        final Player p0 = game.getPlayers().get(0);
+        final Player p1 = game.getPlayers().get(1);
+        final PaperToken servo = FModel.getMagicDb().getAllTokens().getToken("c_1_1_a_servo");
+        final PaperCard bears = FModel.getMagicDb().getCommonCards().getCard("Grizzly Bears");
+        final Card token0 = Card.fromPaperCard(servo, p0);
+        final Card token1 = Card.fromPaperCard(servo, p1);
+        final List<Card> attackers = List.of(token0, Card.fromPaperCard(bears, p0),
+                token1, Card.fromPaperCard(bears, p1));
+
+        check("atacar sin las fichas: el primero del equipo retira solo la suya",
+                NeoMatchUI.tokensDeclaredBy(attackers, p0).equals(List.of(token0)));
+        check("y el segundo, solo la suya",
+                NeoMatchUI.tokensDeclaredBy(attackers, p1).equals(List.of(token1)));
+        final long ts = game.getNextTimestamp();
+        p1.addDeclaresAttackers(ts, p0);
+        check("si el primero declara por los dos, las dos",
+                NeoMatchUI.tokensDeclaredBy(attackers, p0).equals(List.of(token0, token1)));
+        check("y el segundo, ninguna", NeoMatchUI.tokensDeclaredBy(attackers, p1).isEmpty());
+        p1.removeDeclaresAttackers(ts);
     }
 
     private static void check(final String what, final boolean ok) {

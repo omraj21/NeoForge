@@ -2243,7 +2243,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * pasos. Primero el {@code alphaStrike} REAL — es quien sabe elegir
      * defensor y cumplir los ataques obligados, y reproducir esa logica aqui
      * seria justo la logica de reglas que este proyecto no toca. Luego se
-     * retira del combate cada ficha que haya declarado, tocando el
+     * retiran del combate las fichas que declaras tu, tocando el
      * {@code Combat} directamente: el mismo truco que ya usa
      * {@code assignRequiredBlocks} para los bloqueos obligados. Hace falta
      * porque {@code InputAttack} no publica un "quitar" que valga para
@@ -2254,6 +2254,11 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      *
      * <p>Si alguna ficha estaba obligada a atacar, el motor rechazara pasar
      * prioridad hasta que se resuelva — ni un caso mas que comprobar aqui.
+     *
+     * <p>Solo las tuyas, y solo con TU ataque delante (26-12-2026). En equipo
+     * los dos declaran, uno detras de otro, en el mismo {@code Combat}: ahi
+     * pueden estar ya las fichas de tu companyero. Y pulsado en el ataque de
+     * otro, {@code alphaStrike} no hacia nada pero sus fichas si se iban.
      */
     public boolean attackWithNonTokens() {
         if (!interactive() || finished.get()) {
@@ -2263,25 +2268,45 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (!(gc instanceof forge.player.PlayerControllerHuman human)) {
             return false;
         }
-        respondLater(() -> {
-            human.alphaStrike();
-            final Game game = human.getGame();
-            final forge.game.combat.Combat combat = game == null ? null : game.getCombat();
-            if (combat == null) {
-                return;
-            }
-            boolean removed = false;
-            for (final forge.game.card.Card c : new java.util.ArrayList<>(combat.getAttackers())) {
-                if (c.isToken()) {
-                    combat.removeFromCombat(c);
-                    removed = true;
-                }
-            }
-            if (removed) {
-                game.fireEvent(new forge.game.event.GameEventCombatChanged());
-            }
-        });
+        respondLater(() -> strikeWithoutTokens(human));
         return true;
+    }
+
+    /** Lo de arriba, ya en el hilo de la interfaz. Aparte para {@code attackcheck}, que no tiene mesa. */
+    static void strikeWithoutTokens(final forge.player.PlayerControllerHuman human) {
+        // Se mira aqui y no al pulsar: mientras, el motor puede haber seguido.
+        if (!(pendingInput(human) instanceof forge.gamemodes.match.input.InputAttack attack)) {
+            return;
+        }
+        // Quien declara: tu, o el jugador cuyo turno llevas. No vale
+        // Combat.getAttackingPlayer(): en equipo es siempre el primero.
+        final forge.game.player.Player declarer = attack.getController().getPlayer();
+        human.alphaStrike();
+        final Game game = human.getGame();
+        final forge.game.combat.Combat combat = game == null ? null : game.getCombat();
+        if (combat == null) {
+            return;
+        }
+        final List<forge.game.card.Card> tokens = tokensDeclaredBy(combat.getAttackers(), declarer);
+        tokens.forEach(combat::removeFromCombat);
+        if (!tokens.isEmpty()) {
+            game.fireEvent(new forge.game.event.GameEventCombatChanged());
+        }
+    }
+
+    /** Las fichas de este ataque que declara ese jugador (en equipo, cada uno las suyas). */
+    static List<forge.game.card.Card> tokensDeclaredBy(final Iterable<forge.game.card.Card> attackers,
+                                                       final forge.game.player.Player declarer) {
+        final List<forge.game.card.Card> tokens = new ArrayList<>();
+        for (final forge.game.card.Card c : attackers) {
+            final forge.game.player.Player controller = c.getController();
+            // Como en PhaseHandler: a uno le puede declarar el ataque otro.
+            if (c.isToken() && declarer == java.util.Objects.requireNonNullElse(
+                    controller.getDeclaresAttackers(), controller)) {
+                tokens.add(c);
+            }
+        }
+        return tokens;
     }
 
     /** El menu de click derecho del stack, para lo de arriba. False si esta vacio. */

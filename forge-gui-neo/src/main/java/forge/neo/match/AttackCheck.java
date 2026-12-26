@@ -97,6 +97,7 @@ public final class AttackCheck {
                         + ". Es la firma del bucle de OK contra el ataque rechazado");
 
         guard();
+        nonTokens();
 
         System.out.printf(Locale.ROOT, "%n  %d bien, %d mal%n", passed, failed);
         if (failed > 0) {
@@ -150,6 +151,63 @@ public final class AttackCheck {
         check(Boolean.TRUE.equals(setting.get()),
                 "aviso de no atacar: el ajuste manda (ahora " + (forge.neo.NeoSettings.confirmNoAttack() ? "encendido" : "apagado, como de fabrica") + ")",
                 "el ajuste no manda: se preguntaria sin el, o no con el");
+    }
+
+    /**
+     * "Atacar con todo, menos las fichas" ({@link NeoMatchUI#attackWithNonTokens}),
+     * pulsado en los dos ataques: en el tuyo va el Oso y tu Servo se queda; en
+     * el del rival no toca nada (le quitaba sus fichas: 26-12-2026). Estas a 1
+     * de vida para que su Espiritu volador ataque seguro y la partida acabe sola.
+     */
+    private static void nonTokens() {
+        final List<String> base = new java.util.ArrayList<>(position().getState());
+        base.replaceAll(l -> l.startsWith("humanbattlefield=")
+                ? "humanbattlefield=Grizzly Bears|Set:8ED;T:c_1_1_a_servo;" + FOREST
+                : l.startsWith("aibattlefield=") ? "aibattlefield=T:u_1_1_spirit_flying;" + FOREST
+                : l.startsWith("humanlife=") ? "humanlife=1" : l);
+        final TutorialLesson lesson = new TutorialLesson("attack-tokens", base, List.of());
+        final TutorialState state = new TutorialState(lesson.getState());
+        final java.util.concurrent.atomic.AtomicReference<Boolean> mine = new java.util.concurrent.atomic.AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicReference<Boolean> theirs = new java.util.concurrent.atomic.AtomicReference<>();
+        final AtomicBoolean pressing = new AtomicBoolean();
+        NeoGame.playTutorial(lesson, state, NeoMatchUI.Mode.AUTO_PLAY, 30, null, false, ui -> {
+            ui.setAutoPlayHold(() -> {
+                // alphaStrike vuelve a pedir los botones: el piloto, quieto.
+                if (pressing.get()) {
+                    return true;
+                }
+                if (!(ui.getGameController() instanceof forge.player.PlayerControllerHuman gc)
+                        || gc.getGame().getCombat() == null) {
+                    return false;
+                }
+                final forge.game.combat.Combat combat = gc.getGame().getCombat();
+                final boolean myTurn = gc.getGame().getPhaseHandler().isPlayerTurn(gc.getPlayer());
+                final List<Card> before = new java.util.ArrayList<>(combat.getAttackers());
+                if ((myTurn ? mine : theirs).get() != null || (myTurn ? !(gc.getInputQueue().getInput()
+                        instanceof forge.gamemodes.match.input.InputAttack) : before.isEmpty())) {
+                    return false;
+                }
+                pressing.set(true);
+                NeoMatchUI.strikeWithoutTokens(gc);
+                pressing.set(false);
+                final List<Card> after = combat.getAttackers();
+                System.out.println("  Atacantes en " + (myTurn ? "tu ataque: " : "el del rival: ") + before + " -> " + after);
+                if (myTurn) {
+                    mine.set(after.size() == 1 && "Grizzly Bears".equals(after.get(0).getName()));
+                } else {
+                    theirs.set(after.equals(before));
+                }
+                return false;
+            });
+        });
+        check(Boolean.TRUE.equals(mine.get()),
+                "atacar sin las fichas: en tu ataque va el oso y tu ficha se queda",
+                mine.get() == null ? "no se llego a declarar atacantes: la prueba no prueba nada"
+                        : "atacar sin las fichas no deja solo al oso atacando");
+        check(Boolean.TRUE.equals(theirs.get()),
+                "atacar sin las fichas: en el ataque del rival no toca nada",
+                theirs.get() == null ? "el rival no llego a atacar: la prueba no prueba nada"
+                        : "atacar sin las fichas le quita las suyas al rival");
     }
 
     /**
