@@ -630,12 +630,13 @@ final class NeoAppDraft {
                         forge.neo.look.NeoPlayers::drafter);
 
         final Thread engine = new Thread(() -> {
+            NeoGame.Result r = null;
             boolean won = false;
             try {
                 // Un dia de tope: una partida (un Commander sobre todo) puede
                 // durar horas y no por eso esta perdida (26-12-2026). De un motor
                 // colgado saca el vigilante de "Salir" (NeoMatchUI), no este tope.
-                final NeoGame.Result r = NeoGame.play(mine, rivals.size(), NeoMatchUI.Mode.HUMAN,
+                r = NeoGame.play(mine, rivals.size(), NeoMatchUI.Mode.HUMAN,
                         86_400, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
                         autoMana, format, rivals, gamesPerMatch, seating);
                 // El ganador del PARTIDO: rendirse a mitad de un al mejor de
@@ -646,10 +647,20 @@ final class NeoAppDraft {
                 System.err.println("[neo] la partida del draft ha fallado: " + e);
                 e.printStackTrace();
             } finally {
+                final NeoGame.Result played = r;
                 final boolean result = won;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(liveBinder)) {
+                        return;
+                    }
                     app.binder = null;
-                    if (counts) {
+                    if (played == null) {
+                        // Ha reventado: ni se apunta como derrota ni se calla.
+                        app.showGameBroke(() -> showDraftRun(run));
+                        return;
+                    }
+                    // Sin acabar (el tope) tampoco es una derrota.
+                    if (counts && played.completed) {
                         run.record(result);
                     }
                     showDraftRun(run);
@@ -657,6 +668,17 @@ final class NeoAppDraft {
             }
         }, "Game-neo-draft");
         engine.setDaemon(true);
+        // Dejarla A LA FUERZA: el hilo de la partida puede no volver, asi que lo
+        // que toque se apunta aqui, una vez. Salir es perderla, conteste el motor
+        // o no; que se rompa, o que no llegue a empezar, no cuenta.
+        liveBinder.setOnAbandoned(why -> {
+            if (why == TableBinder.Abandon.QUIT && counts) {
+                run.record(false);
+            }
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                engine.interrupt();
+            }
+        });
         engine.start();
     }
 
