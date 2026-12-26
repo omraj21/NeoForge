@@ -15,6 +15,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.function.IntConsumer;
 
 /**
  * <b>Guardar un fichero del jugador sin jugarse el que ya tenia</b> (26-12-2026).
@@ -75,11 +76,7 @@ public final class SafeFiles {
                 out.force(true);
             }
             // Ya cerrado: Windows no deja mover un fichero abierto.
-            try {
-                Files.move(tmp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (final AtomicMoveNotSupportedException e) {
-                Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
-            }
+            move(tmp, path);
         } finally {
             tmp.toFile().delete(); // si se ha movido, ya no esta
         }
@@ -88,6 +85,38 @@ public final class SafeFiles {
             dir.force(true);
         } catch (final IOException ignored) {
             // Windows no deja abrir una carpeta. No es un fallo: el fichero ya esta.
+        }
+    }
+
+    /** Lo que se espera entre un intento y el siguiente, en ms. La prueba lo cambia. */
+    static IntConsumer pause = ms -> {
+        try {
+            Thread.sleep(ms);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    };
+
+    /**
+     * En Windows no se puede sustituir un fichero que otro programa tenga cogido, y
+     * un antivirus lo coge un instante al verlo cambiar. Se insiste un poco: 150 ms
+     * como mucho, y solo si ha fallado.
+     */
+    private static void move(final Path from, final Path to) throws IOException {
+        for (int wait = 10; ; wait *= 2) {
+            try {
+                try {
+                    Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } catch (final AtomicMoveNotSupportedException e) {
+                    Files.move(from, to, StandardCopyOption.REPLACE_EXISTING);
+                }
+                return;
+            } catch (final IOException e) {
+                if (wait > 80) {
+                    throw e;
+                }
+                pause.accept(wait);
+            }
         }
     }
 

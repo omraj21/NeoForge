@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 import forge.neo.NeoSettings;
 
@@ -108,6 +109,18 @@ public final class SafeFilesCheck {
             }
             check(threw && "lo de antes".equals(read(new File(full, "dentro"))),
                     "7. si no se puede cambiar, avisa y lo de antes sigue ahi", "7. " + threw + ", " + names(full));
+            final IntConsumer real = SafeFiles.pause;
+            SafeFiles.pause = ms -> delete(full); // y mientras se espera, lo sueltan
+            String busy;
+            try {
+                SafeFiles.write(full, "nuevo".getBytes(StandardCharsets.UTF_8));
+                busy = read(full);
+            } catch (final IOException e) {
+                busy = String.valueOf(e);
+            } finally {
+                SafeFiles.pause = real;
+            }
+            check("nuevo".equals(busy), "7b. si solo estaba ocupado un momento, insiste y lo guarda", "7b. " + busy);
             start(tmp, "8");
             NeoSettings.set("sesion", "interrumpida");
             Thread.currentThread().interrupt();
