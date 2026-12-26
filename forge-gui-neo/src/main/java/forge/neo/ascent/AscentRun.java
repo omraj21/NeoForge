@@ -48,10 +48,10 @@ public final class AscentRun {
     private static final String ACTIVE = PREFIX + "active";
 
     /**
-     * Las claves de la run, sin {@code ascent.}; si acaba en ".*", todas las
-     * que empiezan asi. <b>Una clave nueva de la run se anade aqui</b>:
-     * {@link #discard} las borra, y al importar una copia entran todas o
-     * ninguna. Las preferencias y los desbloqueos no van, que no son de la run.
+     * Las claves de la run, sin {@code ascent.}. <b>Una clave nueva de la run se
+     * anade aqui</b>: {@link #discard} las borra, y al importar una copia entran
+     * todas o ninguna. Las preferencias y los desbloqueos no van, que no son de
+     * la run.
      *
      * <p>En una clase aparte porque la copia se importa antes de arrancar el
      * motor, y leerlas de {@code AscentRun} lo cargaria.
@@ -68,7 +68,7 @@ public final class AscentRun {
         /** Si es de la run esta clave de los ajustes, con su {@code ascent.}. */
         public static boolean contains(final String key) {
             for (final String k : RUN) {
-                if (k.endsWith(".*") ? key.startsWith(PREFIX + k.substring(0, k.length() - 1)) : key.equals(PREFIX + k)) {
+                if (key.equals(PREFIX + k)) {
                     return true;
                 }
             }
