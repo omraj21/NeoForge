@@ -4773,8 +4773,11 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      * lo lleva un hilo que nadie mira: los ajustes se quedan puestos y no hay
      * forma de salir. Es la misma trampa que ya estaba apuntada para los
      * dialogos.
+     *
+     * <p>Con los ajustes cerrados no hace nada: quien cambia de pantalla sin que
+     * lo pida el jugador la llama antes ({@link #showTable}, 26-12-2026).
      */
-    private void hideMenuSettings() {
+    void hideMenuSettings() {
         final javafx.scene.Parent under = settingsUnder;
         final javafx.scene.layout.StackPane holder = settingsOverlay;
         settingsOverlay = null;
@@ -5018,13 +5021,15 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                 () -> showNetDecks(format));
         // Un mazo importado desde el selector que no se puede guardar tal cual
         // (cartas que no valen): al constructor, con la lista dentro y sin guardar.
+        // Un enlace puede tardar y el jugador estar ya en otra pantalla, hasta en
+        // una partida: no se le saca de ahi, espera a que vuelva (26-12-2026).
         home.setOnEditImported(editor -> {
-            builder = new DeckBuilderScreen(editor, cardWidth, () -> {
-                builder = null;
-                showHome(format);
-            });
-            scene.setRoot(builder);
-            applyScale();
+            if (!isHomeShown(format)) {
+                lateImports.computeIfAbsent(format, f -> new java.util.ArrayDeque<>()).add(editor);
+                return;
+            }
+            hideMenuSettings();
+            showImported(format, editor);
         });
         scene.setRoot(home);
         applyScale();
@@ -5032,7 +5037,45 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         final List<String> broken = forge.neo.deck.BrokenDecks.takePending();
         if (!broken.isEmpty()) {
             home.showBrokenDecks(broken);
+            return;
         }
+        // Y si no, el que se importo desde aqui y llego tarde. Solo uno: al cerrar
+        // el constructor se vuelve a pasar por aqui y sale el siguiente.
+        final java.util.Queue<forge.neo.deck.DeckEditor> late = lateImports.get(format);
+        if (late != null && !late.isEmpty()) {
+            showImported(format, late.remove());
+        }
+    }
+
+    /**
+     * Los importados que llegaron con el jugador en otra pantalla, por formato y
+     * en orden de llegada. No estan guardados en ningun sitio: perderlos aqui es
+     * perder la lista. Es una cola porque cada visita al selector puede tener su
+     * importacion en marcha. Solo en el hilo de JavaFX.
+     */
+    private final java.util.Map<NeoFormat, java.util.Queue<forge.neo.deck.DeckEditor>> lateImports =
+            new java.util.EnumMap<>(NeoFormat.class);
+
+    /**
+     * Si lo que se ve es el selector de ese formato, con los ajustes encima o sin
+     * ellos. Vale cualquiera, no solo el que empezo la importacion: se rehace al
+     * volver a el y, sin salir, cuando la ventana cambia de tamanyo o de monitor
+     * ({@link #remeasure}, 26-12-2026).
+     */
+    private boolean isHomeShown(final NeoFormat format) {
+        return home != null && lastFormat == format
+                && (scene.getRoot() == home || settingsUnder == home);
+    }
+
+    /** El constructor con un mazo importado que hay que arreglar, y el aviso de por que. */
+    private void showImported(final NeoFormat format, final forge.neo.deck.DeckEditor editor) {
+        builder = new DeckBuilderScreen(editor, cardWidth, () -> {
+            builder = null;
+            showHome(format);
+        });
+        scene.setRoot(builder);
+        applyScale();
+        forge.neo.ui.Toast.show(NeoText.get("home.import.fix", editor.getName()));
     }
 
     /**
@@ -5178,6 +5221,10 @@ public class NeoApp extends Application implements SettingsPanel.Host {
 
     /** Deja la mesa como raiz de la escena, creandola si hace falta. */
     void showTable() {
+        // En red empieza cuando le da el anfitrion, y el invitado puede tener los
+        // ajustes abiertos (26-12-2026): la sala se quedaba dentro de su capa y al
+        // acabar la partida JavaFX no la admitia de raiz. No se volvia a la sala.
+        hideMenuSettings();
         if (table == null) {
             table = new TableScreen(cardWidth, sideWidth);
         }
