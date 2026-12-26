@@ -67,7 +67,7 @@ final class NeoAppRogue {
             @Override
             public TableBinder openTable() {
                 // El hilo que espera la partida: si el motor revienta, se le interrumpe
-                // para que no se quede un dia esperando (ver putTable).
+                // para que no se quede esperando para siempre (ver putTable).
                 duelThread = Thread.currentThread();
                 return onFx(NeoAppRogue.this::putTable);
             }
@@ -526,7 +526,7 @@ final class NeoAppRogue {
         duelBinder = binder;
         app.table.setPrompt(NeoText.get("app.preparingDuel"));
         // Si el MOTOR revienta, o no contesta al salir, la partida no acaba nunca y
-        // el hilo de la run se quedaria un dia esperando, con el modo bloqueado: se
+        // el hilo de la run se quedaria esperando, con el modo bloqueado: se
         // le interrumpe, y RogueDuel lo trata como una partida rota (no cuenta como
         // derrota). Si no llego a empezar, el hilo vuelve solo.
         binder.setOnAbandoned(why -> {
