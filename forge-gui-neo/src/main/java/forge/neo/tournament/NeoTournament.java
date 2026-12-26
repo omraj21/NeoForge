@@ -8,10 +8,13 @@ import forge.deck.Deck;
 import forge.deck.DeckGroup;
 import forge.deck.DeckgenUtil;
 import forge.deck.io.DeckGroupSerializer;
+import forge.game.GameOutcome;
+import forge.game.player.RegisteredPlayer;
 import forge.localinstance.properties.ForgeConstants;
 import forge.neo.NeoSettings;
 import forge.neo.deck.GeneratedDecks;
 import forge.neo.match.NeoFormat;
+import forge.neo.match.NeoGame;
 import forge.util.MyRandom;
 import forge.util.storage.IStorage;
 import forge.util.storage.StorageImmediatelySerialized;
@@ -430,6 +433,26 @@ public final class NeoTournament {
         if (!pendingWinners.contains(-1)) {
             completeRound();
         }
+    }
+
+    /**
+     * Quien ha ganado una partida vista: {@code a} (el asiento 0), {@code b}
+     * (el 1), o -1 si no ha ganado UNO de los dos. Pasa al cortarla: al irse,
+     * el motor da por ganadoras a las dos IA; al agotar el tiempo o empatar,
+     * a ninguna.
+     *
+     * <p>Por asiento y no por nombre: dos rivales se pueden llamar igual
+     * (Personalizar → Rivales).
+     */
+    public static int winnerOf(final NeoGame.Result r, final int a, final int b) {
+        final GameOutcome outcome = r.lastGame == null ? null : r.lastGame.getOutcome();
+        if (outcome == null) {
+            return -1;
+        }
+        final List<RegisteredPlayer> seats = r.lastGame.getMatch().getPlayers();
+        final boolean first = outcome.isWinner(seats.get(0));
+        final boolean second = outcome.isWinner(seats.get(1));
+        return first == second ? -1 : first ? a : b;
     }
 
     /** Resuelve un emparejamiento AJENO al instante, a cara o cruz — sin jugar nada. */

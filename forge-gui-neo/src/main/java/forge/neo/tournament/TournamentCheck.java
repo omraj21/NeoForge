@@ -4,6 +4,7 @@ import java.util.Locale;
 
 import forge.deck.Deck;
 import forge.model.FModel;
+import forge.neo.look.NeoLook;
 import forge.neo.match.NeoFormat;
 import forge.neo.match.NeoGame;
 import forge.neo.match.NeoMatchUI;
@@ -23,6 +24,9 @@ import forge.player.GamePlayerUtil;
  * rivales con mazo fijo, resolver emparejamientos, avanzar de ronda, cerrar
  * el cuadro — sólo se rompe jugando de verdad. Fue también lo que cazó el
  * fallo real de {@code TournamentIO} — ver el javadoc de {@link NeoTournament}.
+ *
+ * <p>De "ver la partida" se comprueba lo que se apunta al volver de la mesa
+ * ({@link #checkWatched}), que no necesita ventana.
  *
  * <p>{@code run.cmd tournamentcheck}
  */
@@ -179,6 +183,7 @@ public final class TournamentCheck {
         }
 
         checkRivalPool(mine);
+        checkWatched(mine);
 
         System.out.printf(Locale.ROOT, "%n  %ds%n", (System.currentTimeMillis() - t0) / 1000);
     }
@@ -252,6 +257,115 @@ public final class TournamentCheck {
                 "  FALLO - una lista sin mazos jugables ha montado un cuadro");
         if (none != null) {
             none.abandon();
+        }
+    }
+
+    /**
+     * Una partida VISTA solo se apunta si gana uno de los dos (26-12-2026):
+     * irse a medias o agotar el tiempo le daba la ronda a uno cualquiera. Y con
+     * dos rivales del mismo nombre pasa el que gana, no siempre el primero.
+     */
+    private static void checkWatched(final Deck mine) {
+        System.out.println();
+        System.out.println("  -- Partidas vistas en la mesa --");
+        final NeoTournament t = NeoTournament.start(mine, 4, NeoFormat.COMMANDER);
+        if (t == null) {
+            fail("  FALLO: el cuadro para ver partidas no se ha podido montar.");
+            return;
+        }
+        final int[] yours = t.pendingMatches().get(0);
+        final int[] theirs = t.pendingMatches().get(1);
+
+        NeoGame.setOnUiForTest(TournamentCheck::leaveOnceStarted);
+        final NeoGame.Result left;
+        try {
+            left = watch(t, theirs, 60);
+        } finally {
+            NeoGame.setOnUiForTest(null);
+        }
+        // Al irse, el motor nos suelta un poco antes de dar la partida por acabada.
+        for (int i = 0; i < 100 && !left.lastGame.isGameOver(); i++) {
+            pause(50);
+        }
+        verdict(left.lastGame.isGameOver() && pendingAfter(t, theirs, left),
+                "  OK - si te vas a medias no gana nadie: la pareja sigue pendiente",
+                "  FALLO - irse a medias ha resuelto la pareja (acabada: " + left.lastGame.isGameOver()
+                        + ", para el motor gana " + left.winner + ")");
+        t.recordRandom(theirs[0], theirs[1]);
+        verdict(!isPending(t, theirs),
+                "  OK - y despues se puede resolver al azar",
+                "  FALLO - y despues no se puede resolver al azar");
+
+        final NeoGame.Result late = watch(t, yours, 1);
+        verdict(!late.completed && pendingAfter(t, yours, late) && t.yourOpponentThisRound() != null,
+                "  OK - si se agota el tiempo, la tuya sigue pendiente y con su rival",
+                "  FALLO - agotar el tiempo ha resuelto la tuya");
+        // Que no siga jugandose sola por detras.
+        final forge.game.Game game = late.lastGame.getGame();
+        game.getAction().invoke(() -> game.setGameOver(forge.game.GameEndReason.AllHumansLost));
+
+        // Gana en su primer mantenimiento, con 40 vidas (van dos, por si el rival
+        // empieza y le quita una); y pierde en el primero, con el cementerio vacio.
+        final int first = winnerOfTwins(t, yours, "Felidar Sovereign;Felidar Sovereign");
+        final int second = winnerOfTwins(t, yours, "Immortal Coil");
+        verdict(first == yours[0] && second == yours[1],
+                "  OK - con dos rivales del mismo nombre pasa el que gana",
+                "  FALLO - con dos rivales del mismo nombre, ganando el primero pasa " + first
+                        + " y ganando el segundo, " + second);
+        t.abandon();
+    }
+
+    /** Irse desde el menu de pausa, con la partida ya empezada. */
+    private static void leaveOnceStarted(final NeoMatchUI ui) {
+        final Thread leaver = new Thread(() -> {
+            while (ui.getGameView() == null || ui.getGameView().getTurn() < 1) {
+                pause(50);
+            }
+            ui.leaveMatch(NeoMatchUI.Exit.MENU);
+        }, "tournamentcheck-leave");
+        leaver.setDaemon(true);
+        leaver.start();
+    }
+
+    /** Quien gana si los dos se llaman igual y el primero empieza con esas cartas en la mesa. */
+    private static int winnerOfTwins(final NeoTournament t, final int[] pair, final String cards) {
+        final java.util.List<String> names = NeoLook.aiNames();
+        NeoLook.setAiNames(java.util.List.of("Gemelo", "Gemelo"));
+        NeoGame.setDevRig(cards);
+        try {
+            return NeoTournament.winnerOf(watch(t, pair, 120), pair[0], pair[1]);
+        } finally {
+            NeoGame.setDevRig(null);
+            NeoLook.setAiNames(names);
+        }
+    }
+
+    /** Como {@code NeoAppTournament.watchPairing}, pero sin mesa. */
+    private static NeoGame.Result watch(final NeoTournament t, final int[] pair, final int secs) {
+        final Deck a = t.deckOf(pair[0]);
+        final Deck b = t.deckOf(pair[1]);
+        return NeoGame.play(a, 1, NeoMatchUI.Mode.OBSERVE, secs, false,
+                null, null, true, t.getFormat(), java.util.List.of(a, b), 1);
+    }
+
+    /** Apunta lo visto como lo apunta {@code watchPairing}, y dice si la pareja sigue pendiente. */
+    private static boolean pendingAfter(final NeoTournament t, final int[] pair, final NeoGame.Result r) {
+        final int winner = NeoTournament.winnerOf(r, pair[0], pair[1]);
+        if (winner >= 0) {
+            t.recordMatch(pair[0], pair[1], winner);
+        }
+        return isPending(t, pair);
+    }
+
+    private static boolean isPending(final NeoTournament t, final int[] pair) {
+        return t.pendingMatches().stream().anyMatch(p -> java.util.Arrays.equals(p, pair));
+    }
+
+    private static void pause(final long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 }
