@@ -44,6 +44,7 @@ public final class LookCheck {
         System.out.printf(Locale.ROOT, "  %d comprobaciones OK, %d fallos%n", passed, failed);
         if (failed > 0) {
             System.out.println("  *** HAY FALLOS ***");
+            throw new IllegalStateException(failed + " comprobacion(es) de los aspectos han fallado");
         }
     }
 

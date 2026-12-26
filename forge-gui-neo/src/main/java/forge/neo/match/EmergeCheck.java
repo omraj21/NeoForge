@@ -2,6 +2,7 @@ package forge.neo.match;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import forge.game.Game;
@@ -31,6 +32,10 @@ import forge.player.PlayerControllerHuman;
  *   <li><b>C</b>: lo mismo que B, en TU turno (para comparar).</li>
  * </ul>
  *
+ * <p>En todas el emerge tiene que salir entre lo que ofrece el motor: si en
+ * alguna no sale (o no se llega a mirar), acaba con error (26-12-2026). De la
+ * forma normal solo se cuenta lo que dice, porque {@code canPlay} no mira el mana.
+ *
  * <p>Se ejecuta con {@code run.cmd emergecheck}.
  */
 public final class EmergeCheck {
@@ -46,32 +51,42 @@ public final class EmergeCheck {
     private static final int SECONDS = 25;
 
     public static void run() {
+        boolean ok = true;
         final String lands = (MOUNTAIN + ";").repeat(6) + ISLAND + ";" + ISLAND;
-        play("A: Wretched Gryff (emerge propio), turno del rival",
+        ok &= play("A: Wretched Gryff (emerge propio), turno del rival",
                 lands + ";" + ORRERY + ";" + BEARS, "Wretched Gryff|Set:EMN", false);
-        play("B: Herigast en mesa, Juggernaut en la mano, turno del rival",
+        ok &= play("B: Herigast en mesa, Juggernaut en la mano, turno del rival",
                 lands + ";" + ORRERY + ";" + BEARS + ";" + HERIGAST, "Juggernaut|Set:ARC", false);
-        play("C: lo mismo que B, en TU turno",
+        ok &= play("C: lo mismo que B, en TU turno",
                 lands + ";" + ORRERY + ";" + BEARS + ";" + HERIGAST, "Juggernaut|Set:ARC", true);
         // Con mana SOLO para el emerge (el coste baja lo que vale la criatura
         // sacrificada): si el pase automatico no lo cuenta, te salta la prioridad.
-        play("D: Herigast, Juggernaut ({4}) y solo 2 Montanyas: el emerge ({4} - 2) si, el normal no",
+        ok &= play("D: Herigast, Juggernaut ({4}) y solo 2 Montanyas: el emerge ({4} - 2) si, el normal no",
                 MOUNTAIN + ";" + MOUNTAIN + ";" + ORRERY + ";" + BEARS + ";" + HERIGAST, "Juggernaut|Set:ARC", false);
         // La del informe exacto (Discord, 26-10-2026): Liberator (destello SOLO
         // para incoloros y artefactos) + Herigast, y Ulamog, the Defiler en la
         // mano, que no tiene emerge propio: se lo da Herigast en la pila.
-        play("F: Liberator + Herigast, Ulamog, the Defiler en la mano, turno del rival",
+        ok &= play("F: Liberator + Herigast, Ulamog, the Defiler en la mano, turno del rival",
                 (MOUNTAIN + ";").repeat(9) + MOUNTAIN + ";Liberator, Urza's Battlethopter|Set:BRO;" + BEARS + ";" + HERIGAST,
                 "Ulamog, the Defiler|Set:MH3", false);
-        play("E: Wretched Gryff ({7}{U}, emerge {5}{U}) con 4 tierras: solo el emerge",
+        ok &= play("E: Wretched Gryff ({7}{U}, emerge {5}{U}) con 4 tierras: solo el emerge",
                 MOUNTAIN + ";" + MOUNTAIN + ";" + MOUNTAIN + ";" + ISLAND + ";" + ORRERY + ";" + BEARS,
                 "Wretched Gryff|Set:EMN", false);
+
+        System.out.println();
+        System.out.println(ok ? "  OK - en las seis mesas se ofrece el emerge"
+                : "  FALLO - en alguna mesa no se ofrece el emerge");
+        if (!ok) {
+            throw new IllegalStateException("el emerge no se ofrece en alguna mesa");
+        }
     }
 
-    private static void play(final String title, final String field, final String hand, final boolean myTurn) {
+    /** @return si el motor ha ofrecido el emerge */
+    private static boolean play(final String title, final String field, final String hand, final boolean myTurn) {
         System.out.println();
         System.out.println("  Mesa " + title);
         final AtomicReference<String> report = new AtomicReference<>();
+        final AtomicBoolean offered = new AtomicBoolean();
         final TutorialLesson lesson = new TutorialLesson("emerge", Arrays.asList(
                 "turn=4", "activeplayer=" + (myTurn ? "human" : "ai"), "activephase=MAIN1",
                 "humanlife=20", "ailife=20",
@@ -139,6 +154,7 @@ public final class EmergeCheck {
                                     }
                                 }
                                 sb.append("\n  => emerge ofrecido: ").append(emerge);
+                                offered.set(emerge);
                                 report.set(sb.toString());
                             } catch (final InterruptedException e) {
                                 return;
@@ -151,5 +167,6 @@ public final class EmergeCheck {
                     t.start();
                 });
         System.out.println(report.get() == null ? "  (no se llego a mirar)" : report.get());
+        return offered.get();
     }
 }

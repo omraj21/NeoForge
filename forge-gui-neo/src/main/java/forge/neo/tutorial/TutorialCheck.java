@@ -77,6 +77,7 @@ public final class TutorialCheck {
             System.out.println("  OK: el tutorial esta entero.");
         } else {
             System.out.printf(Locale.ROOT, "  %d PROBLEMA(S). Ver arriba.%n", problems);
+            throw new IllegalStateException(problems + " problema(s) en el tutorial");
         }
     }
 

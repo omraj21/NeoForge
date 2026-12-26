@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.google.common.eventbus.Subscribe;
 
@@ -41,6 +42,10 @@ import forge.player.PlayerControllerHuman;
  *       (la captura: "+2" de impuesto, o sea que ya habia salido una vez).</li>
  * </ul>
  *
+ * <p>Se cuenta el mana que entra sin girar otra tierra, que solo puede ser de
+ * Electro: en A y C tiene que ser ninguno y en B alguno. Si no, o si la IA no
+ * llega a lanzar nada, acaba con error (26-12-2026).
+ *
  * <p>Se ejecuta con {@code run.cmd electrocheck}.
  */
 public final class ElectroCheck {
@@ -57,16 +62,26 @@ public final class ElectroCheck {
 
     public static void run() {
         // Sin IsCommander: si no, la IA lo lanza en el primer turno y ya no esta en la zona de mando.
-        play("A: Electro en la zona de mando toda la partida", "", "Electro, Assaulting Battery", null);
-        play("B: Electro en la mesa (aqui SI da {R})", ELECTRO, "", null);
-        play("C: Electro en la mesa, muere al empezar y vuelve a la zona de mando", ELECTRO, "", KILL_ALL);
+        boolean ok = play("A: Electro en la zona de mando toda la partida", "", "Electro, Assaulting Battery", null, false);
+        ok &= play("B: Electro en la mesa (aqui SI da {R})", ELECTRO, "", null, true);
+        ok &= play("C: Electro en la mesa, muere al empezar y vuelve a la zona de mando", ELECTRO, "", KILL_ALL, false);
+
+        System.out.println();
+        System.out.println(ok ? "  OK - Electro solo da mana cuando esta en la mesa"
+                : "  FALLO - Electro da mana fuera de la mesa, o no lo da en ella");
+        if (!ok) {
+            throw new IllegalStateException("el mana de Electro no cuadra en alguna mesa");
+        }
     }
 
-    private static void play(final String title, final String aiExtraField, final String aiCommand,
-            final String precast) {
+    /** @return si la IA ha lanzado algo y Electro ha dado mana solo cuando tocaba ({@code gives}) */
+    private static boolean play(final String title, final String aiExtraField, final String aiCommand,
+            final String precast, final boolean gives) {
         System.out.println();
         System.out.println("  Mesa " + title);
         final List<String> notes = Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger casts = new AtomicInteger();
+        final AtomicInteger landless = new AtomicInteger();
         final List<String> lines = new ArrayList<>(Arrays.asList(
                 "turn=4", "activeplayer=ai", "activephase=MAIN1",
                 "humanlife=20", "ailife=20",
@@ -106,7 +121,7 @@ public final class ElectroCheck {
                                 if (ai == null) {
                                     continue;
                                 }
-                                game.subscribeToEvents(new Ears(game, ai, notes));
+                                game.subscribeToEvents(new Ears(game, ai, notes, casts, landless));
                                 hooked.set(true);
                             } catch (final InterruptedException e) {
                                 return;
@@ -126,6 +141,8 @@ public final class ElectroCheck {
                 System.out.println("    " + n);
             }
         }
+        System.out.println("  => hechizos de la IA: " + casts + " | mana sin girar tierra: " + landless);
+        return casts.get() > 0 && (landless.get() > 0) == gives;
     }
 
     /** Escucha en el hilo del motor (el bus es sincrono): se puede leer el estado sin carreras. */
@@ -133,11 +150,18 @@ public final class ElectroCheck {
         private final Game game;
         private final Player ai;
         private final List<String> notes;
+        private final AtomicInteger casts;
+        private final AtomicInteger landless;
+        private long lastTapped;
 
-        Ears(final Game game, final Player ai, final List<String> notes) {
+        Ears(final Game game, final Player ai, final List<String> notes, final AtomicInteger casts,
+                final AtomicInteger landless) {
             this.game = game;
             this.ai = ai;
             this.notes = notes;
+            this.casts = casts;
+            this.landless = landless;
+            this.lastTapped = tapped();
         }
 
         @Subscribe
@@ -146,14 +170,22 @@ public final class ElectroCheck {
                 if (ev instanceof GameEventSpellAbilityCast cast && cast.sa() != null
                         && cast.sa().getHostCard() != null && cast.sa().getHostCard().getController() != null
                         && cast.sa().getHostCard().getController().getId() == ai.getId()) {
+                    casts.incrementAndGet();
                     notes.add(where() + "LANZA " + cast.sa().getHostCard().getName()
                             + " | tierras giradas: " + tapped() + " | {R} en reserva: " + red());
                 } else if (ev instanceof GameEventManaPool pool && pool.player().getId() == ai.getId()
                         && pool.mode() == EventValueChangeType.Added) {
                     notes.add(where() + "  + mana " + pool.colors() + " | {R} en reserva: " + red()
                             + " | tierras giradas: " + tapped());
-                } else if (ev instanceof GameEventTurnPhase && red() > 0) {
-                    notes.add(where() + "  cambio de fase con {R} en reserva: " + red());
+                    if (tapped() <= lastTapped) {
+                        landless.incrementAndGet();
+                    }
+                    lastTapped = tapped();
+                } else if (ev instanceof GameEventTurnPhase) {
+                    lastTapped = tapped();
+                    if (red() > 0) {
+                        notes.add(where() + "  cambio de fase con {R} en reserva: " + red());
+                    }
                 }
             } catch (final RuntimeException e) {
                 notes.add("(fallo al apuntar: " + e + ")");

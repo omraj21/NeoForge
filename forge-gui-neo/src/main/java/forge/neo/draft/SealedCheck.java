@@ -27,6 +27,12 @@ public final class SealedCheck {
     }
 
     public static void run() {
+        if (!runAll()) {
+            throw new IllegalStateException("el sellado no ha pasado");
+        }
+    }
+
+    private static boolean runAll() {
         final long t0 = System.currentTimeMillis();
         boolean ok = true;
 
@@ -35,7 +41,7 @@ public final class SealedCheck {
         ok &= !sets.isEmpty();
         if (sets.isEmpty()) {
             System.out.println("  FALLO: no hay ninguna expansion con sobre");
-            return;
+            return false;
         }
 
         // Una expansion vieja y estable, no la ultima: las recien salidas a
@@ -91,7 +97,7 @@ public final class SealedCheck {
         final DeckGroup group = NeoSealed.create(name, set, NeoSealed.DEFAULT_BOOSTERS);
         if (group == null) {
             System.out.println("  FALLO: no se ha podido montar el sellado");
-            return;
+            return false;
         }
 
         // El mazo sale VACIO (23-09-2026) y el pool entero en la banda; luego
@@ -202,6 +208,7 @@ public final class SealedCheck {
                 (System.currentTimeMillis() - t0) / 1000);
 
         borrar(name);
+        return ok;
     }
 
     /**

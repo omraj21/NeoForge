@@ -132,6 +132,12 @@ public final class LobbyCheck {
     }
 
     public static void run() {
+        if (!runAll()) {
+            throw new IllegalStateException("la partida en red no ha pasado");
+        }
+    }
+
+    private static boolean runAll() {
         final long t0 = System.currentTimeMillis();
         boolean ok = true;
 
@@ -180,7 +186,7 @@ public final class LobbyCheck {
                 if (decks.size() < 2) {
                     System.out.printf(Locale.ROOT,
                             "  FALLO: hacen falta al menos 2 mazos de %s%n", format);
-                    return;
+                    return false;
                 }
                 final boolean generatedOne = stored < 2;
                 hostDeck = decks.get(generatedOne ? 1 : 0);
@@ -276,14 +282,14 @@ public final class LobbyCheck {
                     guestDeck == null ? "" : guestDeck.getName(), sharedName, guestResult);
             ok &= check("el proceso del invitado ha arrancado", guestProc != null);
             if (guestProc == null) {
-                return;
+                return false;
             }
 
             final boolean sat = waitUntil(() -> seatOf(lobby, LobbySlotType.REMOTE) >= 0, 180_000);
             System.out.printf(Locale.ROOT, "  Lobby: %s%n", NeoLobby.describe(lobby));
             ok &= check("el invitado se ha sentado", sat);
             if (!sat) {
-                return;
+                return false;
             }
 
             final int guestSeat = seatOf(lobby, LobbySlotType.REMOTE);
@@ -520,7 +526,7 @@ public final class LobbyCheck {
             ok &= check("el lobby deja empezar", start != null);
             if (start == null) {
                 System.out.println("  (startGame ha devuelto null: mira el aviso de arriba)");
-                return;
+                return false;
             }
             start.run();
 
@@ -708,6 +714,7 @@ public final class LobbyCheck {
         System.out.printf(Locale.ROOT, "%n  %s  (%ds)%n",
                 ok ? "TODO BIEN" : "HAY FALLOS",
                 (System.currentTimeMillis() - t0) / 1000);
+        return ok;
     }
 
     // ------------------------------------------------------------------

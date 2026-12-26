@@ -52,7 +52,7 @@ public final class CubeOptionsCheck {
             dir = java.nio.file.Files.createTempDirectory("neo-cubecheck").toFile();
         } catch (final java.io.IOException e) {
             System.out.println("  FALLO - sin carpeta temporal: " + e);
-            return;
+            throw new IllegalStateException(e);
         }
         final String before = System.getProperty("neo.cubes.dir");
         System.setProperty("neo.cubes.dir", dir.getPath());
@@ -79,6 +79,9 @@ public final class CubeOptionsCheck {
             forget();
         }
         System.out.println(bad == 0 ? "  TODO BIEN" : "  FALLO: " + bad + " cosas mal");
+        if (bad > 0) {
+            throw new IllegalStateException(bad + " comprobacion(es) de las opciones de cubo han fallado");
+        }
     }
 
     private static void forget() {

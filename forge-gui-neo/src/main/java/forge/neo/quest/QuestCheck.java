@@ -137,6 +137,9 @@ public final class QuestCheck {
         System.out.println(ok
                 ? "  OK - la aventura arranca, guarda, compra sobres y los rivales suben contigo"
                 : "  FALLO - revisa el bucle de la aventura");
+        if (!ok) {
+            throw new IllegalStateException("la Quest no ha pasado");
+        }
     }
 
     /**
