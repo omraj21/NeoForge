@@ -157,6 +157,13 @@ public final class LobbyCheck {
         FModel.getPreferences().setPref(forge.localinstance.properties.ForgePreferences.FPref.YIELD_AUTO_PASS_NO_ACTIONS, false);
         FModel.getNetPreferences().setPref(
                 ForgeNetPreferences.FNetPref.NET_PORT, String.valueOf(PORT));
+        // Jugando nadie entra sin nombre (NeoOnline.ensureName), y en unos datos
+        // limpios no hay ninguno.
+        final forge.localinstance.properties.ForgePreferences.FPref nameKey =
+                forge.localinstance.properties.ForgePreferences.FPref.PLAYER_NAME;
+        if (FModel.getPreferences().getPref(nameKey).isBlank()) {
+            FModel.getPreferences().setPref(nameKey, "Human");
+        }
 
         Process guestProc = null;
         try {
@@ -275,7 +282,9 @@ public final class LobbyCheck {
             // habian cambiado su nombre de perfil y la mesa ponia "Ana" en las
             // dos barras. El motor sabe desempatar (llama "2o Ana" al
             // segundo); lo que hay que comprobar es que se lo pedimos.
-            final String sharedName = forge.neo.look.NeoLook.playerName();
+            // Se copia de su asiento y no de Personalizacion: ahi puede no haber
+            // nombre, y el invitado salia como "?" (26-12-2026).
+            final String sharedName = lobby.getSlot(0).getName();
             System.out.printf(Locale.ROOT,
                     "  Los dos jugadores se llaman \"%s\" (a proposito)%n", sharedName);
             guestProc = spawnGuest(format,

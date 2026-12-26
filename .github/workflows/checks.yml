@@ -6,8 +6,8 @@ name: Comprobaciones
 # como artefacto.
 #
 # Fuera a proposito: netcheck (necesita internet), autopaycheck (depende de los
-# tiempos), lobbycheck (en algunas maquinas los dos jugadores salen con el mismo
-# nombre; sin explicar) y los que juegan partidas largas.
+# tiempos), lobbycheck (juega una partida entera entre dos procesos) y los que
+# juegan partidas largas.
 
 on:
   pull_request:
