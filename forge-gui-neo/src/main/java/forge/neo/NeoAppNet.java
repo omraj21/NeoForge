@@ -459,6 +459,9 @@ final class NeoAppNet {
      * estuviera (te fuiste tu, o se cayo la conexion), al menu.
      */
     void backToLobby() {
+        // Aqui tampoco lo pide el jugador: si la sala sigue dentro de la capa de
+        // los ajustes, no puede ser raiz (26-12-2026, ver NeoApp.showTable).
+        app.hideMenuSettings();
         inMatch = false;
         final forge.neo.ui.LobbyScreen screen = lobbyScreen;
         if (screen == null || online == null) {

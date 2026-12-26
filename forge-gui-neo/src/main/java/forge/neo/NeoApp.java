@@ -4773,8 +4773,11 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      * lo lleva un hilo que nadie mira: los ajustes se quedan puestos y no hay
      * forma de salir. Es la misma trampa que ya estaba apuntada para los
      * dialogos.
+     *
+     * <p>Con los ajustes cerrados no hace nada: quien cambia de pantalla sin que
+     * lo pida el jugador la llama antes ({@link #showTable}, 26-12-2026).
      */
-    private void hideMenuSettings() {
+    void hideMenuSettings() {
         final javafx.scene.Parent under = settingsUnder;
         final javafx.scene.layout.StackPane holder = settingsOverlay;
         settingsOverlay = null;
@@ -5178,6 +5181,10 @@ public class NeoApp extends Application implements SettingsPanel.Host {
 
     /** Deja la mesa como raiz de la escena, creandola si hace falta. */
     void showTable() {
+        // En red empieza cuando le da el anfitrion, y el invitado puede tener los
+        // ajustes abiertos (26-12-2026): la sala se quedaba dentro de su capa y al
+        // acabar la partida JavaFX no la admitia de raiz. No se volvia a la sala.
+        hideMenuSettings();
         if (table == null) {
             table = new TableScreen(cardWidth, sideWidth);
         }
