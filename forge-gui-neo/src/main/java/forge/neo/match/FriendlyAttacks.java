@@ -1,5 +1,6 @@
 package forge.neo.match;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -9,6 +10,7 @@ import forge.ai.ComputerUtil;
 import forge.game.Game;
 import forge.game.GameEntity;
 import forge.game.GameType;
+import forge.game.Match;
 import forge.game.card.Card;
 import forge.game.combat.Combat;
 import forge.game.combat.CombatUtil;
@@ -63,11 +65,15 @@ public final class FriendlyAttacks {
     private static volatile int armed = NORMAL;
 
     /**
-     * La partida a la que se ha enganchado, en su primer ataque (-1 = aun
-     * ninguna). Si se abandona una partida y se empieza otra cosa antes de que
+     * El partido al que se ha enganchado, en su primer ataque (null = aun
+     * ninguno). Si se abandona una partida y se empieza otra cosa antes de que
      * la vieja acabe del todo, lo nuevo no hereda el ajuste.
+     *
+     * <p>El partido y no la partida (26-12-2026): al mejor de 3 cada una es otro
+     * {@code Game}, y el ajuste solo valia en la primera. Y debil: un partido
+     * acabado no se queda en memoria por esto.
      */
-    private static volatile int armedGame = -1;
+    private static volatile WeakReference<Match> armedMatch;
 
     /** Para el comprobador: cuantas veces se ha apartado al humano. */
     private static volatile int spared;
@@ -77,22 +83,25 @@ public final class FriendlyAttacks {
 
     /** Lo pone quien arranca una partida libre de Commander. */
     public static void arm(final int level) {
-        armedGame = -1;
+        armedMatch = null;
         armed = Math.max(NORMAL, Math.min(VERY_LOW, level));
     }
 
     /** Y lo quita al acabar (en un finally). */
     public static void disarm() {
         armed = NORMAL;
-        armedGame = -1;
+        armedMatch = null;
     }
 
-    /** Si esta partida es la armada: la primera que ataca se queda con el ajuste. */
-    private static synchronized boolean isArmedGame(final Game game) {
-        if (armedGame < 0) {
-            armedGame = game.getId();
+    /** Si esta partida es del partido armado: el primero que ataca se queda con el ajuste. */
+    static synchronized boolean isArmedGame(final Game game) {
+        // En una variable: disarm() puede quitarlo entre medias, desde otro hilo.
+        WeakReference<Match> match = armedMatch;
+        if (match == null) {
+            match = new WeakReference<>(game.getMatch());
+            armedMatch = match;
         }
-        return armedGame == game.getId();
+        return match.get() == game.getMatch();
     }
 
     public static int armedLevel() {

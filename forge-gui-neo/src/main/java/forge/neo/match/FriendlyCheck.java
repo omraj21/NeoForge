@@ -1,5 +1,6 @@
 package forge.neo.match;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -128,6 +129,7 @@ public final class FriendlyCheck {
 
         // En otra partida: en la de arriba cambiarian cuanto amenaza cada uno.
         tokens(new Match(rules, players, "fichas").createGame());
+        wholeMatch(rules, players);
 
         gui.shutdown();
         System.out.printf(Locale.ROOT, "%n  %d bien, %d mal%n", passed, failed);
@@ -161,6 +163,40 @@ public final class FriendlyCheck {
                 NeoMatchUI.tokensDeclaredBy(attackers, p0).equals(List.of(token0, token1)));
         check("y el segundo, ninguna", NeoMatchUI.tokensDeclaredBy(attackers, p1).isEmpty());
         p1.removeDeclaresAttackers(ts);
+    }
+
+    /**
+     * El ajuste vale para el partido entero: al mejor de 3 se perdia en la
+     * segunda partida (26-12-2026). Pero no para otro, y sin dejar en memoria
+     * uno que se acabo sin desarmar.
+     */
+    private static void wholeMatch(final GameRules rules, final List<RegisteredPlayer> players) {
+        final Match match = new Match(rules, players, "al mejor de 3");
+        FriendlyAttacks.arm(FriendlyAttacks.VERY_LOW);
+        check("la primera partida se queda con el ajuste", FriendlyAttacks.isArmedGame(match.createGame()));
+        check("la segunda del mismo partido tambien lo tiene", FriendlyAttacks.isArmedGame(match.createGame()));
+        check("y la de otro partido, no",
+                !FriendlyAttacks.isArmedGame(new Match(rules, players, "otro").createGame()));
+
+        FriendlyAttacks.arm(FriendlyAttacks.VERY_LOW);
+        final WeakReference<Match> over = playedMatch(rules, players);
+        for (int i = 0; i < 50 && over.get() != null; i++) {
+            System.gc();
+            try {
+                Thread.sleep(100);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        check("un partido acabado se suelta aunque siga armado", over.get() == null);
+        FriendlyAttacks.disarm();
+    }
+
+    /** Aparte, para que el partido no se quede en una variable de {@link #wholeMatch}. */
+    private static WeakReference<Match> playedMatch(final GameRules rules, final List<RegisteredPlayer> players) {
+        final Match match = new Match(rules, players, "acabado");
+        FriendlyAttacks.isArmedGame(match.createGame());
+        return new WeakReference<>(match);
     }
 
     private static void check(final String what, final boolean ok) {
