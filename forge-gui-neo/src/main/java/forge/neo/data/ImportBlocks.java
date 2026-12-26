@@ -17,7 +17,6 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 import forge.neo.ascent.AscentRun;
 
@@ -71,7 +70,7 @@ final class ImportBlocks {
     private final Set<String> have = new HashSet<>();
 
     /** Los ajustes, {@code null} los dos si el zip no los trae. {@code entries}: por su nombre con "/". */
-    ImportBlocks(final File root, final NeoBackup.Mode mode, final ZipFile z, final Map<String, ZipEntry> entries,
+    ImportBlocks(final File root, final NeoBackup.Mode mode, final ImportZip z, final Map<String, ZipEntry> entries,
                  final Properties mine, final Properties theirs) throws IOException {
         this.add = mode == NeoBackup.Mode.ADD;
         this.mine = mine;
@@ -126,7 +125,7 @@ final class ImportBlocks {
     }
 
     /** Decide los drafts, los sellados y los torneos, y devuelve todos los del zip. */
-    private Set<String> events(final File root, final ZipFile z, final Map<String, ZipEntry> entries,
+    private Set<String> events(final File root, final ImportZip z, final Map<String, ZipEntry> entries,
                                final Set<String> folders) throws IOException {
         if (add && decks) {
             for (final String kind : EVENTS) {
@@ -142,7 +141,7 @@ final class ImportBlocks {
         final Set<String> theirEvents = new HashSet<>();
         for (final String folder : folders) {
             final ZipEntry human = entries.get(NeoBackup.DATA + "decks/" + folder + "/human.dck");
-            final String event = human == null ? null : event(folder, NeoBackup.read(z, human));
+            final String event = human == null ? null : event(folder, z.read(human));
             // Tambien por el nombre: con el suyo en otra carpeta, le cambiaria los resultados.
             if (add && (has(new File(root, "decks/" + folder)) || have.contains(event))) {
                 skipped.add(folder);
@@ -203,7 +202,7 @@ final class ImportBlocks {
         return name.isEmpty() ? null : NeoBackup.normal(NeoBackup.DATA + "decks/ascenso/" + name + ".dck");
     }
 
-    private boolean runEnters(final File root, final ZipFile z, final Map<String, ZipEntry> entries, final String deck)
+    private boolean runEnters(final File root, final ImportZip z, final Map<String, ZipEntry> entries, final String deck)
             throws IOException {
         // discard() deja "active=false": no tener claves no es lo mismo que no tener run.
         if (active(mine) || !active(theirs)) {
@@ -215,7 +214,7 @@ final class ImportBlocks {
         }
         // Con otro mazo del mismo nombre, la run seguiria con el que no es.
         final ZipEntry e = entries.get(deck);
-        return e != null && own.isFile() && Arrays.equals(Files.readAllBytes(own.toPath()), NeoBackup.read(z, e));
+        return e != null && own.isFile() && Arrays.equals(Files.readAllBytes(own.toPath()), z.read(e));
     }
 
     private static boolean active(final Properties p) {

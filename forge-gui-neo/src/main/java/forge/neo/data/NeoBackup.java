@@ -3,7 +3,6 @@ package forge.neo.data;
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -33,7 +32,6 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /**
@@ -293,13 +291,13 @@ public final class NeoBackup {
     /** Lo que trae; {@code valid} a false si no es una copia de Neo Forge. */
     public static Summary inspect(final File zip) {
         final Summary s = new Summary();
-        try (ZipFile z = new ZipFile(zip)) {
-            final ZipEntry e = z.getEntry(MANIFEST);
+        try (ImportZip z = new ImportZip(zip, Integer.MAX_VALUE, ImportZip.MAX_SMALL)) {
+            final ZipEntry e = z.entry(MANIFEST);
             if (e == null) {
                 return s;
             }
             final Properties m = new Properties();
-            try (Reader r = new InputStreamReader(z.getInputStream(e), StandardCharsets.UTF_8)) {
+            try (Reader r = new InputStreamReader(new ByteArrayInputStream(z.read(e)), StandardCharsets.UTF_8)) {
                 m.load(r);
             }
             s.version = m.getProperty("version", "");
@@ -359,15 +357,19 @@ public final class NeoBackup {
 
     /**
      * Por aqui las pruebas hacen fallar o cortan la importacion: se llama antes de
-     * cada cambio en los datos del jugador, y despues de escribir cada entrada.
+     * cada cambio en los datos del jugador, y despues de escribir cada entrada. Y
+     * cambian los limites del zip, que con los de verdad harian falta 4 GB.
      */
     static class Probe {
+        int maxEntries = ImportZip.MAX_ENTRIES;
+        long maxBytes = ImportZip.MAX_BYTES;
+
         void at(final String step) throws IOException {
         }
     }
 
     /** Un "no" con motivo. Sale tal cual en la ventana: por eso no va en ningun idioma. */
-    private static final class Refused extends IOException {
+    static final class Refused extends IOException {
         Refused(final String why) {
             super(why);
         }
@@ -443,7 +445,7 @@ public final class NeoBackup {
             if (!incoming.valid) {
                 throw new Refused("not-a-backup");
             }
-            final Work work = prepare(places, pending, mode);
+            final Work work = prepare(places, pending, mode, probe);
             // 1. La copia de lo que se va a tocar: de los grupos que trae. Cuando ya se
             // sabe que se puede importar: solo se guardan cinco, y repetir una que no
             // se puede acabaria echando la buena.
@@ -540,15 +542,14 @@ public final class NeoBackup {
     private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}");
 
     /** Mira el zip entero y decide. Si algo no cuadra lanza, y no ha cambiado nada. */
-    private static Work prepare(final Places places, final File zip, final Mode mode) throws IOException {
+    private static Work prepare(final Places places, final File zip, final Mode mode, final Probe probe)
+            throws IOException {
         final Work w = new Work();
         final Set<File> created = new LinkedHashSet<>();
-        try (ZipFile z = new ZipFile(zip)) {
+        try (ImportZip z = new ImportZip(zip, probe.maxEntries, probe.maxBytes)) {
             // Por su nombre con "/": hay que verlos todos antes de decidir ninguno.
             final Map<String, ZipEntry> entries = new LinkedHashMap<>();
-            final java.util.Enumeration<? extends ZipEntry> all = z.entries();
-            while (all.hasMoreElements()) {
-                final ZipEntry e = all.nextElement();
+            for (final ZipEntry e : z.entries()) {
                 final String name = e.getName();
                 // Un salto de linea partiria el diario. "Icon\r" es de macOS, va en
                 // copias de antes y no se escribe nunca.
@@ -562,7 +563,7 @@ public final class NeoBackup {
             }
             final ZipEntry settings = entries.remove(DATA + Group.SETTINGS.paths.get(0));
             final Properties mine = settings == null ? null : currentSettings(places.root);
-            final Properties theirs = settings == null ? null : settingsIn(z, settings);
+            final Properties theirs = settings == null ? null : z.settings(settings);
             final ImportBlocks blocks = new ImportBlocks(places.root, mode, z, entries, mine, theirs);
             if (settings != null) {
                 w.settings = mergeSettings(mine, theirs, mode, blocks);
@@ -643,10 +644,8 @@ public final class NeoBackup {
     }
 
     private static void unpack(final File zip, final Mode mode, final Work w, final Probe probe) throws IOException {
-        try (ZipFile z = new ZipFile(zip)) {
-            final java.util.Enumeration<? extends ZipEntry> all = z.entries();
-            while (all.hasMoreElements()) {
-                final ZipEntry e = all.nextElement();
+        try (ImportZip z = new ImportZip(zip, probe.maxEntries, probe.maxBytes)) {
+            for (final ZipEntry e : z.entries()) {
                 final File dest = w.files.get(e.getName());
                 if (dest == null) {
                     continue;
@@ -656,7 +655,7 @@ public final class NeoBackup {
                     w.kept++;
                     continue;
                 }
-                try (InputStream in = z.getInputStream(e)) {
+                try (InputStream in = z.open(e)) {
                     write(in, dest);
                 }
                 w.written++;
@@ -791,27 +790,6 @@ public final class NeoBackup {
         return merged;
     }
 
-    /**
-     * Los del zip. Por bytes, como los guarda NeoSettings (ISO-8859-1 con
-     * escapes). Con un Reader UTF-8 "Evasion" con acento salia rota, tambien en
-     * el nombre de la clave, y el draft o el torneo con ese nombre no se
-     * encontraba (26-12-2026).
-     */
-    private static Properties settingsIn(final ZipFile z, final ZipEntry e) throws IOException {
-        final Properties p = new Properties();
-        p.load(new ByteArrayInputStream(read(z, e)));
-        return p;
-    }
-
-    /** Un fichero pequenyo del zip, a la memoria. */
-    static byte[] read(final ZipFile z, final ZipEntry e) throws IOException {
-        final ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (InputStream in = z.getInputStream(e)) {
-            copy(in, out);
-        }
-        return out.toByteArray();
-    }
-
     /** Los del jugador, leidos como al arrancar: si falta el fichero, los de la copia. */
     private static Properties currentSettings(final File root) throws IOException {
         final File main = new File(root, Group.SETTINGS.paths.get(0));
@@ -844,7 +822,7 @@ public final class NeoBackup {
         }
     }
 
-    private static void copy(final InputStream in, final OutputStream out) throws IOException {
+    static void copy(final InputStream in, final OutputStream out) throws IOException {
         final byte[] buf = new byte[64 * 1024];
         int n;
         while ((n = in.read(buf)) > 0) {

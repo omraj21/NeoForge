@@ -203,6 +203,8 @@ public final class BackupCheck {
             events(tmp);
             seasons(tmp);
             withoutDecks(tmp);
+            limits(tmp);
+            damaged(tmp);
         } finally {
             delete(tmp);
         }
@@ -643,8 +645,6 @@ public final class BackupCheck {
         final File zip = incoming(new File(tmp, "no.zip"));
         final File lineBreak = zip(new File(tmp, "salto.zip"),
                 "data/decks/Bueno.dck", "x", "data/decks/a\nb.dck", "x", manifest, "format=1\n");
-        final File badSettings = zip(new File(tmp, "ajustes-rotos.zip"),
-                "data/decks/Bueno.dck", "x", "data/" + SETTINGS, "aiProfile=Reckless\nmio=\\u00", manifest, "format=1\n");
         for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
             for (final String f : new String[] {"decks", "neo/cubes", "adventure", SETTINGS}) {
                 final File root = player(new File(tmp, "apartado-" + mode + f.hashCode()));
@@ -659,7 +659,6 @@ public final class BackupCheck {
             write(copy, SETTINGS + ".bak", "");
             refused(copy, zip, mode, "solo queda la copia de sus ajustes, y no se puede leer");
             refused(player(new File(tmp, "salto-" + mode)), lineBreak, mode, "el zip trae un nombre con un salto de linea");
-            refused(player(new File(tmp, "rotos-" + mode)), badSettings, mode, "los ajustes del zip estan cortados");
             final File full = player(new File(tmp, "sin-copia-" + mode));
             write(full, "neo/backups", "aqui no se puede escribir la copia previa");
             refused(full, zip, mode, "no se puede guardar la copia previa");
@@ -1007,6 +1006,122 @@ public final class BackupCheck {
     }
 
     // ------------------------------------------------------------------
+    // Un zip enorme o estropeado (26-12-2026)
+
+    private static void limits(final File tmp) throws IOException {
+        final String big = "data/decks/Grande.dck";
+        final int size = 100_000;
+        final File zip = zip(new File(tmp, "grande.zip"),
+                "data/decks/commander/Los dos.dck", "el del zip",
+                "data/quest/saves/Suya.dat", "suya",
+                "data/" + SETTINGS, "aiProfile=Reckless\n",
+                NeoBackup.MANIFEST, "format=1\n",
+                big, repeat('x', size));
+        final int entries = 5;
+        // El tamanyo que declara es mentira: hay que contar lo que sale.
+        overwrite(zip, big, -22, 1, 0, 0, 0);
+        try (ZipFile z = new ZipFile(zip)) {
+            check(z.size() == entries && z.getEntry(big).getSize() == 1,
+                    "el zip de prueba dice que su mazo grande ocupa un byte",
+                    "el zip de prueba no miente: " + z.getEntry(big).getSize());
+        }
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            // Con Anyadir no se escribe el mazo que ya tiene.
+            final int bytes = size + "suya".length() + (mode == NeoBackup.Mode.ADD ? 0 : "el del zip".length());
+            final File fits = player(new File(tmp, "cabe-" + mode));
+            final Properties r = importar(fits, zip, mode, new Limits(entries, bytes));
+            check(r.getProperty("error") == null && read(fits, "decks/Grande.dck").length() == size,
+                    mode + ": un zip que llega justo al limite de ficheros y de bytes se importa",
+                    mode + ": no deja importar uno que cabe: " + r);
+
+            final Limits few = new Limits(entries - 1, bytes);
+            unchanged(tmp, zip, mode, few, "tiene un fichero de mas");
+            check(few.written == 0, mode + ": y se sabe antes de tocar nada", mode + ": ha escrito " + few.written);
+            final Limits full = new Limits(entries, bytes - 1);
+            unchanged(tmp, zip, mode, full, "ocupa un byte de mas, aunque diga que ocupa menos");
+            check(full.written > 0, mode + ": y lo que ya habia escrito se deshace",
+                    mode + ": la prueba no ha llegado a escribir nada");
+        }
+    }
+
+    private static void damaged(final File tmp) throws IOException {
+        // Sin comprimir: un byte cambiado no lo nota nadie mas que la suma del zip.
+        final File flipped = new File(tmp, "byte.zip");
+        try (ZipOutputStream z = new ZipOutputStream(new FileOutputStream(flipped))) {
+            z.setLevel(0);
+            for (final String[] e : new String[][] {{"data/decks/commander/Los dos.dck", "el del zip"},
+                    {"data/quest/saves/Suya.dat", "suya"}, {NeoBackup.MANIFEST, "format=1\n"}}) {
+                z.putNextEntry(new ZipEntry(e[0]));
+                z.write(e[1].getBytes(StandardCharsets.UTF_8));
+                z.closeEntry();
+            }
+        }
+        overwrite(flipped, "suya", 0, 'S');
+        check("Suya".equals(content(flipped, "data/quest/saves/Suya.dat")),
+                "el zip de prueba tiene un byte cambiado, y se lee sin error",
+                "el zip de prueba no esta como se queria");
+        // Una linea de comentario: serian unos ajustes buenos si no fuera por lo que ocupan.
+        final String huge = "#" + repeat('x', (int) ImportZip.MAX_SMALL);
+        final String[][] settings = {{"vacios", ""}, {"a ceros", "\0\0\0\0"}, {"cortados", "aiProfile=Reckless\nmio=\\u00"},
+                {"mas grandes de lo que se lee a la memoria", huge}};
+        for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
+            unchanged(tmp, flipped, mode, new NeoBackup.Probe(), "tiene un byte cambiado");
+            for (final String[] what : settings) {
+                final File zip = zip(new File(tmp, "ajustes-malos.zip"), "data/decks/Bueno.dck", "x",
+                        "data/" + SETTINGS, what[1], NeoBackup.MANIFEST, "format=1\n");
+                unchanged(tmp, zip, mode, new NeoBackup.Probe(), "trae los ajustes " + what[0]);
+            }
+        }
+        check(!NeoBackup.inspect(zip(new File(tmp, "manifiesto.zip"), NeoBackup.MANIFEST, "format=1\n" + huge)).valid,
+                "un manifiesto enorme no se lee entero: no es una copia",
+                "se ha leido un manifiesto enorme");
+    }
+
+    /** Se rechaza por estropeado, y no cambia nada del jugador. */
+    private static void unchanged(final File tmp, final File zip, final NeoBackup.Mode mode, final NeoBackup.Probe probe,
+            final String why) throws IOException {
+        final File root = player(new File(tmp, "igual"));
+        final Map<String, String> before = data(root);
+        final Properties r = importar(root, zip, mode, probe);
+        check(before.equals(data(root)) && r.getProperty("error", "").startsWith("damaged-backup: ")
+                        && r.getProperty("partial") == null && !NeoBackup.hasPending(root),
+                mode + ": no se importa si el zip " + why + ", y no cambia nada",
+                mode + ": el zip " + why + ": " + r + " " + data(root));
+        delete(root);
+    }
+
+    /** Con otros limites, y contando lo que ha llegado a escribir. */
+    private static final class Limits extends NeoBackup.Probe {
+        private int written;
+
+        Limits(final int entries, final long bytes) {
+            maxEntries = entries;
+            maxBytes = bytes;
+        }
+
+        @Override
+        void at(final String step) {
+            written += step.startsWith("written ") ? 1 : 0;
+        }
+    }
+
+    /** Cambia bytes de un fichero, contando desde la ultima vez que sale {@code text}. */
+    private static void overwrite(final File f, final String text, final int offset, final int... bytes) throws IOException {
+        final byte[] all = Files.readAllBytes(f.toPath());
+        final int at = new String(all, StandardCharsets.ISO_8859_1).lastIndexOf(text) + offset;
+        for (int i = 0; i < bytes.length; i++) {
+            all[at + i] = (byte) bytes[i];
+        }
+        Files.write(f.toPath(), all);
+    }
+
+    private static String repeat(final char c, final int n) {
+        final char[] out = new char[n];
+        java.util.Arrays.fill(out, c);
+        return new String(out);
+    }
+
+    // ------------------------------------------------------------------
 
     /** La Aventura dentro de la carpeta de datos, como en la version portable. */
     private static NeoBackup.Places places(final File root) {
@@ -1015,8 +1130,13 @@ public final class BackupCheck {
 
     /** Lo que hace el juego: preparar el zip, cerrarse, y aplicarlo al volver a abrirse. */
     private static Properties importar(final File root, final File zip, final NeoBackup.Mode mode) throws IOException {
+        return importar(root, zip, mode, new NeoBackup.Probe());
+    }
+
+    private static Properties importar(final File root, final File zip, final NeoBackup.Mode mode,
+            final NeoBackup.Probe probe) throws IOException {
         NeoBackup.stage(root, zip, mode);
-        NeoBackup.applyPending(places(root));
+        NeoBackup.applyPending(places(root), probe);
         return NeoBackup.takeResult(root);
     }
 
