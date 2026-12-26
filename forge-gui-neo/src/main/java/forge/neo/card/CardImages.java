@@ -36,19 +36,36 @@ public final class CardImages {
     }
 
     /**
-     * Cuantas imagenes se guardan a la vez.
+     * Cuanto pueden ocupar a la vez las imagenes guardadas, en KB y ya
+     * decodificadas, si Java puede usar {@code maxHeapBytes} de memoria.
      *
-     * <p>400 es el mismo numero que trae Forge de fabrica
-     * ({@code FPref.UI_IMAGE_CACHE_MAXIMUM}). A 1,27 MB cada una son unos
-     * 500 MB en el peor caso, que dentro de {@code -Xmx2g} deja sitio de sobra
-     * para el motor y las 33.696 cartas.
+     * <p><b>Se limita la memoria y no el numero de imagenes</b> (26-12-2026).
+     * Antes eran 400, las que trae Forge de fabrica
+     * ({@code FPref.UI_IMAGE_CACHE_MAXIMUM}), y la cuenta estaba hecha con la
+     * carta normal: 488x680, 1,27 MB, unos 500 MB en total. Pero en calidad
+     * alta (672x936) una carta son 2,4 MB y en maxima (745x1040) casi 3, asi
+     * que las mismas 400 pasaban de 900 MB y de 1,1 GB dentro de
+     * {@code -Xmx2g}, y una miniatura gastaba el sitio de una carta entera.
      *
-     * <p>Es un numero fijo y <b>no se lee de las preferencias de Forge a
-     * proposito</b>: esta clase se toca muy pronto y {@code FModel} puede no
-     * estar inicializado todavia, asi que preguntarle aqui seria cambiar un
-     * problema de memoria por uno de orden de arranque.
+     * <p>El total es el de siempre, lo que ocupan 400 cartas normales, que deja
+     * sitio de sobra para el motor y las 33.696 cartas. Con el caben 400 en
+     * normal, 211 en alta y 171 en maxima. Y nunca mas de un tercio de la
+     * memoria que haya, que solo se nota por debajo de 1,5 GB.
+     *
+     * <p><b>No se lee de las preferencias de Forge a proposito</b>: esta clase
+     * se toca muy pronto y {@code FModel} puede no estar inicializado todavia,
+     * asi que preguntarle aqui seria cambiar un problema de memoria por uno de
+     * orden de arranque.
      */
-    private static final int MAX_CACHED = 400;
+    public static long limitKb(final long maxHeapBytes) {
+        return Math.min(400L * weightKb(488, 680), maxHeapBytes / 3 / 1024);
+    }
+
+    /** Lo que ocupa una imagen decodificada, en KB hacia arriba y como poco 1. */
+    public static int weightKb(final double width, final double height) {
+        final long bytes = (long) width * (long) height * 4L;
+        return (int) Math.max(1, (bytes + 1023) / 1024);
+    }
 
     /**
      * Las imagenes ya decodificadas, <b>con techo</b>.
@@ -64,8 +81,9 @@ public final class CardImages {
      *
      * <p>No es un invento nuestro: es lo que hace Forge en
      * {@code forge-gui-desktop/src/main/java/forge/ImageCache.java}, con el
-     * mismo {@code CacheBuilder}, el mismo tope por defecto y la misma
-     * caducidad por falta de uso.
+     * mismo {@code CacheBuilder} y la misma caducidad por falta de uso. Lo que
+     * cambia es el tope: alli son 400 imagenes, aqui lo que pesan
+     * ({@link #limitKb}).
      *
      * <p><b>Expulsar una imagen que esta en pantalla no la borra de la
      * pantalla.</b> El {@code ImageView} que la pinta guarda su propia
@@ -76,26 +94,41 @@ public final class CardImages {
      * {@link #newCache}). Por eso esto no puede provocar ni parpadeos ni
      * enfriamientos de Scryfall.
      *
-     * <p>Ademas de contarlas, {@code softValues()}: si aun asi faltara
+     * <p>Ademas de pesarlas, {@code softValues()}: si aun asi faltara
      * memoria, el recolector puede llevarse imagenes que nadie esta mirando
      * antes que tirar la aplicacion. El techo es la regla, esto es la red.
      */
     private static final com.google.common.cache.Cache<String, Image> CACHE =
-            newCache(MAX_CACHED);
+            newCache(limitKb(Runtime.getRuntime().maxMemory()), CardImages::noteCeiling);
 
     /**
-     * Una cache de {@code maxImages} como mucho.
+     * Una cache de imagenes de {@code maxKb} como mucho, que llama a
+     * {@code onFull} cada vez que suelta una por falta de sitio (no cuando se
+     * cambia, se invalida, caduca o se la lleva el recolector).
      *
      * <p><b>La que alguien sigue ensenyando no se pierde</b>: aunque se suelte o
      * caduque, se recuerda con una referencia debil, y al pedirla otra vez es la
-     * misma y vuelve a contar. Sin esto, la lista del mazo, que pide su arte en
-     * cada repintado, se quedaba sin el mientras se volvia a leer (26-12-2026).
+     * misma y vuelve a contar. Sin esto, en calidad maxima y con un mazo de 100
+     * cartas, pasar pagina en el catalogo soltaba las del mazo, que seguian a la
+     * vista: la lista, que pide su arte en cada repintado, se quedaba sin el
+     * mientras se volvia a leer (medido, 26-12-2026).
+     *
+     * <p>De una sola pieza ({@code concurrencyLevel(1)}): de fabrica Guava la
+     * parte en cuatro y le da a cada una un cuarto del sitio, y con cartas de
+     * 3 MB una se llena, y suelta, cuando aun queda sitio en las otras.
      */
-    public static com.google.common.cache.Cache<String, Image> newCache(final int maxImages) {
+    public static com.google.common.cache.Cache<String, Image> newCache(final long maxKb, final Runnable onFull) {
         final com.google.common.cache.Cache<String, Image> limited = com.google.common.cache.CacheBuilder.newBuilder()
-                .maximumSize(maxImages)
+                .concurrencyLevel(1)
+                .maximumWeight(maxKb)
+                .weigher((final String key, final Image image) -> weightKb(image.getWidth(), image.getHeight()))
                 .expireAfterAccess(15, java.util.concurrent.TimeUnit.MINUTES)
                 .softValues()
+                .removalListener(gone -> {
+                    if (gone.getCause() == com.google.common.cache.RemovalCause.SIZE) {
+                        onFull.run();
+                    }
+                })
                 .build();
         final com.google.common.cache.Cache<String, Image> alive =
                 com.google.common.cache.CacheBuilder.newBuilder().weakValues().build();
@@ -497,17 +530,21 @@ public final class CardImages {
      * <p>Es la unica forma de comprobar que el techo funciona sin montar
      * andamiaje: se juega un rato, se pasea por el catalogo y se mira el
      * registro. Si la linea sale, la cache esta expulsando; si no sale, es que
-     * en esa sesion no se llegaron a ver {@value #MAX_CACHED} cartas distintas
-     * y por tanto no habia nada que expulsar.
+     * en esa sesion las cartas vistas no llegaron a ocupar {@link #limitKb} y
+     * por tanto no habia nada que expulsar.
+     *
+     * <p>La llama la propia cache al soltar la primera (26-12-2026): con el
+     * techo en memoria, cuantas caben depende de lo que mida cada una, asi que
+     * el numero que se escribe es el de las que hay en ese momento.
      *
      * <p>Y si algun dia se reporta <i>"las cartas se quedan en blanco"</i>,
      * esta linea es lo primero que hay que mirar: dice si el problema empieza
      * justo cuando la cache empieza a soltar imagenes.
      */
     private static void noteCeiling() {
-        if (CACHE.size() >= MAX_CACHED && CEILING_LOGGED.compareAndSet(false, true)) {
+        if (CEILING_LOGGED.compareAndSet(false, true)) {
             System.out.printf("[neo-img] cache llena: %d imagenes, a partir de ahora"
-                    + " se sueltan las que menos se usan%n", MAX_CACHED);
+                    + " se sueltan las que menos se usan%n", cacheSize());
         }
     }
 
@@ -1256,6 +1293,8 @@ public final class CardImages {
 
     private static void decode(final String imageKey, final File file) {
         try {
+            // Aqui mismo, no en segundo plano (el false): la cache la pesa al
+            // guardarla, y a medio cargar mide 0x0.
             Image img = new Image(file.toURI().toString(), false);
             if (img.isError() && ScryfallVersions.isWebp(file)) {
                 // Un WebP, que JavaFX no sabe abrir: ver webp().
@@ -1271,7 +1310,6 @@ public final class CardImages {
                 giveUpForNow(imageKey);
             } else {
                 CACHE.put(imageKey, img);
-                noteCeiling();
                 notifyReady(imageKey);
             }
         } catch (final Exception e) {

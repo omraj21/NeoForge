@@ -112,6 +112,9 @@ public final class ImageScaleCheck {
         // 12. La cache de cartas no pierde la imagen que se sigue viendo.
         //     26-12-2026. Ver forge.neo.card.CardImages.newCache.
         cacheKeepsShown();
+        // 13. Y se limita por lo que ocupan las imagenes, no por cuantas
+        //     son. 26-12-2026. Ver forge.neo.card.CardImages.limitKb.
+        cacheByMemory();
 
         System.out.println();
         System.out.printf(Locale.ROOT, "  %d bien, %d mal%n", passed, failed);
@@ -560,7 +563,7 @@ public final class ImageScaleCheck {
     private static void cacheKeepsShown() {
         // Una de 100x100, y no cabe otra.
         final com.google.common.cache.Cache<String, javafx.scene.image.Image> cache =
-                forge.neo.card.CardImages.newCache(1);
+                forge.neo.card.CardImages.newCache(40, () -> { });
         final javafx.scene.image.Image shown = new javafx.scene.image.WritableImage(100, 100);
         final javafx.scene.image.Image other = new javafx.scene.image.WritableImage(100, 100);
         cache.put("vista", shown);
@@ -596,6 +599,60 @@ public final class ImageScaleCheck {
         final javafx.scene.image.Image image = new javafx.scene.image.WritableImage(100, 100);
         cache.put("nadie", image);
         return new java.lang.ref.WeakReference<>(image);
+    }
+
+    /**
+     * Lo que pesa cada tamano, cuantas caben, y una cache pequena de verdad:
+     * que no se pasa nunca, que suelta la que lleva mas sin usarse y que solo
+     * avisa cuando suelta por falta de sitio.
+     */
+    private static void cacheByMemory() {
+        final int normal = forge.neo.card.CardImages.weightKb(488, 680);
+        final int large = forge.neo.card.CardImages.weightKb(672, 936);
+        final int max = forge.neo.card.CardImages.weightKb(745, 1040);
+        check(normal == 1297 && large == 2457 && max == 3027,
+                "una carta pesa lo que ocupa decodificada: normal " + normal + " KB, alta " + large
+                        + ", maxima " + max);
+        check(forge.neo.card.CardImages.weightKb(0, 0) == 1, "una imagen sin medida pesa 1 KB, no 0");
+        final long limit = forge.neo.card.CardImages.limitKb(2048L << 20);
+        check(limit / normal == 400 && limit / large == 211 && limit / max == 171,
+                "con 2 GB caben " + limit / normal + " normales, " + limit / large + " altas o "
+                        + limit / max + " maximas");
+        check(forge.neo.card.CardImages.limitKb(768L << 20) == 256L << 10,
+                "con 768 MB, un tercio: 256 MB de imagenes");
+
+        // Una de 100x100 son 40 KB: en 120 KB caben justo tres.
+        final java.util.concurrent.atomic.AtomicInteger full = new java.util.concurrent.atomic.AtomicInteger();
+        final com.google.common.cache.Cache<String, javafx.scene.image.Image> cache =
+                forge.neo.card.CardImages.newCache(120, full::incrementAndGet);
+        for (final String key : new String[] {"a", "b", "c"}) {
+            cache.put(key, new javafx.scene.image.WritableImage(100, 100));
+        }
+        cache.put("c", new javafx.scene.image.WritableImage(100, 100));
+        cache.invalidate("b");
+        cache.put("b", new javafx.scene.image.WritableImage(100, 100));
+        check(cache.size() == 3 && full.get() == 0,
+                "llenarla justo, cambiar una o quitarla no es quedarse sin sitio (hay " + cache.size()
+                        + ", avisos " + full.get() + ")");
+        cache.getIfPresent("a");
+        cache.put("d", new javafx.scene.image.WritableImage(100, 100));
+        check(cache.asMap().keySet().equals(java.util.Set.of("a", "b", "d")) && full.get() == 1,
+                "la cuarta echa a la que lleva mas sin usarse, no a la que se acaba de mirar (quedan "
+                        + cache.asMap().keySet() + ", avisos " + full.get() + ")");
+        cache.put("grande", new javafx.scene.image.WritableImage(143, 143));
+        check(cache.asMap().keySet().equals(java.util.Set.of("d", "grande")) && full.get() == 3,
+                "una del doble de peso echa a dos (quedan " + cache.asMap().keySet() + ", avisos " + full.get() + ")");
+
+        long most = 0;
+        for (int i = 0; i < 500; i++) {
+            cache.put("n" + i, new javafx.scene.image.WritableImage(10 + i % 7 * 25, 100));
+            long total = 0;
+            for (final javafx.scene.image.Image image : cache.asMap().values()) {
+                total += forge.neo.card.CardImages.weightKb(image.getWidth(), image.getHeight());
+            }
+            most = Math.max(most, total);
+        }
+        check(most > 60 && most <= 120, "tras 500 imagenes de siete tamanos nunca ha pasado de 120 KB (" + most + ")");
     }
 
     /** Si el color se parece (JPEG y WebP pierden un poco). */
