@@ -49,8 +49,9 @@ public final class RogueNeoTable implements RogueTable {
     @Override
     public GameView play(RogueSeats seats) {
         NeoGame.Result result = null;
+        TableBinder binder = null;
         try {
-            TableBinder binder = open.get();
+            binder = open.get();
             NeoMatchUI.Mode playMode = binder == null ? NeoMatchUI.Mode.AUTO_PLAY : mode;
             // Sin nadie delante (el comprobador) no se espera un dia a un motor muerto.
             int timeout = playMode == NeoMatchUI.Mode.HUMAN ? TIMEOUT_SECS : 180;
@@ -65,8 +66,10 @@ public final class RogueNeoTable implements RogueTable {
             Thread.interrupted();
             close.run();
         }
+        // Una mesa dejada a la fuerza no cuenta aunque la partida acabe despues: el
+        // jugador ya se fue, y RogueDuel vuelve a lo ultimo guardado (26-12-2026).
         if (result == null || !result.completed || result.lastGame == null
-                || result.lastGame.getOutcome() == null) {
+                || result.lastGame.getOutcome() == null || binder != null && binder.isAbandoned()) {
             return null;
         }
         return result.lastGame;
