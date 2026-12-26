@@ -55,8 +55,12 @@ final class NeoAppAscent {
         this.app = app;
     }
 
-    /** Cuanto se espera a una partida de Ascenso antes de darla por colgada. */
-    private static final int TIMEOUT_SECS = 60 * 60;
+    /**
+     * Cuanto se espera a una partida de Ascenso: un dia. Con una hora, un
+     * Commander largo se cortaba y contaba como perdido (26-12-2026). De un
+     * motor colgado saca el vigilante de "Salir" ({@code NeoMatchUI}), no este tope.
+     */
+    private static final int TIMEOUT_SECS = 86_400;
 
     /**
      * Entrar al modo: a decidir con la run que haya, o a montar una.

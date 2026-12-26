@@ -632,8 +632,11 @@ final class NeoAppDraft {
         final Thread engine = new Thread(() -> {
             boolean won = false;
             try {
+                // Un dia de tope: una partida (un Commander sobre todo) puede
+                // durar horas y no por eso esta perdida (26-12-2026). De un motor
+                // colgado saca el vigilante de "Salir" (NeoMatchUI), no este tope.
                 final NeoGame.Result r = NeoGame.play(mine, rivals.size(), NeoMatchUI.Mode.HUMAN,
-                        3600, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
+                        86_400, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
                         autoMana, format, rivals, gamesPerMatch, seating);
                 // El ganador del PARTIDO: rendirse a mitad de un al mejor de
                 // tres no puede contar como victoria (revision del 13-10-2026).

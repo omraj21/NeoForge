@@ -165,7 +165,10 @@ final class NeoAppTournament {
         final Thread engine = new Thread(() -> {
             boolean won = false;
             try {
-                final NeoGame.Result r = NeoGame.play(mine, 1, NeoMatchUI.Mode.HUMAN, 3600,
+                // Un dia de tope: un Commander puede durar horas y no por eso esta
+                // perdido (26-12-2026). De un motor colgado saca el vigilante de
+                // "Salir" (NeoMatchUI), no este tope.
+                final NeoGame.Result r = NeoGame.play(mine, 1, NeoMatchUI.Mode.HUMAN, 86_400,
                         false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
                         autoMana, format, java.util.List.of(rival), 1);
                 won = r.winner != null && r.winner.equals(
@@ -219,7 +222,8 @@ final class NeoAppTournament {
         final Thread engine = new Thread(() -> {
             int winner = a;
             try {
-                final NeoGame.Result r = NeoGame.play(deckA, 1, NeoMatchUI.Mode.OBSERVE, 3600,
+                // El mismo tope que en la tuya, y por lo mismo.
+                final NeoGame.Result r = NeoGame.play(deckA, 1, NeoMatchUI.Mode.OBSERVE, 86_400,
                         false, liveBinder, null, true, format, java.util.List.of(deckA, deckB), 1);
                 final String seat0 = forge.neo.look.NeoPlayers.aiName(0);
                 winner = r.winner != null && r.winner.equals(seat0) ? a : b;
