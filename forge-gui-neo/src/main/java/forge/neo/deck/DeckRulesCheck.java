@@ -1594,8 +1594,10 @@ public final class DeckRulesCheck {
                             && untouched.getAsBoolean());
         }
         check("Nombres: con una barra se niega y no deja una copia suelta",
-                DeckCollections.renameDeck(format, col, store.get("Control"), "AC/DC") != null
-                        && DeckCollections.duplicateDeck(format, col, true, store.get("Control"), "AC/DC") != null
+                "questPick.rename.invalid".equals(
+                        DeckCollections.renameDeck(format, col, store.get("Control"), "AC/DC"))
+                        && "questPick.rename.invalid".equals(
+                                DeckCollections.duplicateDeck(format, col, true, store.get("Control"), "AC/DC"))
                         && untouched.getAsBoolean());
         check("Nombres: el libre para \"Aggro?\" es \"Aggro? (2)\"",
                 "Aggro? (2)".equals(DeckNames.free(store, "Aggro?")));
@@ -1668,25 +1670,25 @@ public final class DeckRulesCheck {
         final java.io.File wall = new java.io.File(dir, "Control2.dck");
         check("Escribir: si el nuevo no se puede escribir, renombrar lo dice y el de antes sigue",
                 wall.mkdir()
-                        && "home.collection.error.disk".equals(
+                        && "home.collection.error.save".equals(
                                 DeckCollections.renameDeck(format, col, store.get("Control"), "Control2"))
                         && untouched.getAsBoolean());
         // El intento se lleva por delante la carpeta vacia: se vuelve a poner.
         check("Escribir: y duplicar, lo mismo",
                 wall.mkdir()
-                        && "home.collection.error.disk".equals(
+                        && "home.collection.error.save".equals(
                                 DeckCollections.duplicateDeck(format, col, true, store.get("Control"), "Control2"))
                         && untouched.getAsBoolean());
         // Este nombre se escribe sin error, pero al leerlo ya no es el mismo.
         check("Escribir: si lo que se lee no es lo que se ha guardado, el de antes sigue",
-                "home.collection.error.disk".equals(
+                "home.collection.error.save".equals(
                         DeckCollections.renameDeck(format, col, store.get("Control"), "Con\ntrol"))
                         && untouched.getAsBoolean());
         // Donde "control" y "Control" son el mismo fichero (Windows, macOS), esta
         // carpeta no se puede crear y no hay nada que probar.
         if (new java.io.File(dir, "control.dck").mkdir()) {
             check("Escribir: si falla al cambiar solo las mayusculas, vuelve el de antes",
-                    "home.collection.error.disk".equals(
+                    "home.collection.error.save".equals(
                             DeckCollections.renameDeck(format, col, store.get("Control"), "control"))
                             && untouched.getAsBoolean());
         }

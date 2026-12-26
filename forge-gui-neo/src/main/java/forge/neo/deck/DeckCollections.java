@@ -267,17 +267,17 @@ public final class DeckCollections {
         // nombre que ha pedido. Se dice que no, como siempre, pero antes de
         // escribir: se quedaba una copia "AC_DC" suelta.
         if (!renamed.getName().equals(to)) {
-            return "home.collection.error.disk";
+            return "questPick.rename.invalid";
         }
         final Integer bracket = DeckBracket.marked(format, from);
         if (DeckNames.sameFile(from, to)) {
             if (!rewrite(store, deck, renamed)) {
-                return "home.collection.error.disk";
+                return "home.collection.error.save";
             }
         } else if (addNew(store, renamed)) {
             store.delete(from);
         } else {
-            return "home.collection.error.disk";
+            return "home.collection.error.save";
         }
         if (bracket != null) {
             DeckBracket.mark(format, from, null);
@@ -312,8 +312,11 @@ public final class DeckCollections {
         }
         final Deck copy = new Deck(deck, to);
         // Lo de "AC/DC", como en renameDeck.
-        if (!copy.getName().equals(to) || !addNew(store, copy)) {
-            return "home.collection.error.disk";
+        if (!copy.getName().equals(to)) {
+            return "questPick.rename.invalid";
+        }
+        if (!addNew(store, copy)) {
+            return "home.collection.error.save";
         }
         final Integer bracket = DeckBracket.marked(format, deck.getName());
         if (bracket != null) {

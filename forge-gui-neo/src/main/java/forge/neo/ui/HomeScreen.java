@@ -1599,9 +1599,10 @@ et}) y no se tocan.
                     reloadMine();
                     // Si ha fallado, la carpeta sigue ahi con lo que no se
                     // haya podido sacar: se vuelve a leer tal cual este.
+                    final List<Deck> left = new ArrayList<>();
                     for (final String still : forge.neo.deck.DeckCollections.list(format)) {
                         if (still.equalsIgnoreCase(name)) {
-                            final List<Deck> left = forge.neo.deck.DeckCollections.decks(format, still);
+                            left.addAll(forge.neo.deck.DeckCollections.decks(format, still));
                             collections.put(still, new ArrayList<>(left));
                             decks.addAll(left);
                         }
@@ -1616,7 +1617,10 @@ et}) y no se tocan.
                     pager.reset();
                     fillGrid();
                     if (moved < 0) {
-                        showProblem(NeoText.get("home.collection.error.delete", name));
+                        // Si queda algun mazo, el primero es el que no se ha podido
+                        // guardar en "Mis mazos"; si no, lo que hay es otra cosa.
+                        showProblem(left.isEmpty() ? NeoText.get("home.collection.error.delete", name)
+                                : NeoText.get("home.collection.error.save", left.get(0).getName()));
                     }
                 }));
     }
