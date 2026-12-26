@@ -176,6 +176,7 @@ final class ImportJournal {
             throw new IOException("esta cortado");
         }
         final String before = lines[1].substring(ROOT.length());
+        final boolean windows = before.endsWith("\\"); // en los demas, una barra asi es parte del nombre
         zip = lines[2].substring(ZIP.length());
         for (int n = 3; n < end; n++) {
             final String[] item = lines[n].split(" ", 2);
@@ -189,8 +190,9 @@ final class ImportJournal {
             if (!ours && !before.equals(folder(root))) {
                 throw new IOException("no se sabe donde esta ahora " + item[1]);
             }
-            items.add(new Item(kind, ours
-                    ? new File(root, item[1].substring(before.length()).replace('\\', '/')) : new File(item[1])));
+            final String inside = ours ? item[1].substring(before.length()) : null;
+            items.add(new Item(kind, !ours ? new File(item[1])
+                    : new File(root, windows ? inside.replace('\\', '/') : inside)));
         }
         state = lines[0];
     }

@@ -8,12 +8,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -30,6 +33,9 @@ import forge.neo.ascent.AscentRun;
  *
  * <p>Una clase nueva de partida, o una clave nueva de una de estas, se anade
  * aqui; las de la run, en {@link AscentRun.Keys}.
+ *
+ * <p>Las campanyas de la Quest no son ajustes sino ficheros, y con Anadir les pasa
+ * lo mismo: {@link #campaigns}.
  */
 final class ImportBlocks {
 
@@ -57,6 +63,11 @@ final class ImportBlocks {
     private static final Pattern FOLDER = Pattern.compile("(?s)" + NeoBackup.DATA
             + "decks/((?:draft|sealed|tournament)/[^/]+)/.+");
 
+    /** {@code ForgeConstants.QUEST_SAVE_DIR}, que esta en el motor: una campanya es su ".dat" de ahi. */
+    private static final String SAVES = "quest/saves/";
+    private static final String SAVE = ".dat";
+    private static final String COPY = SAVE + ".bak";
+
     private final boolean add;
     private final boolean decks;
     private final Properties mine;
@@ -68,6 +79,10 @@ final class ImportBlocks {
     private final Set<String> skipped = new HashSet<>();
     /** Los drafts, sellados y torneos que ya tenia. Solo con Anadir. */
     private final Set<String> have = new HashSet<>();
+    /** Con Anadir, los ficheros del zip de las campanyas que entran. */
+    private final Set<String> whole = new HashSet<>();
+    /** Con Anadir, los ficheros del jugador de otras que se llamaban como esas y borro. */
+    private final List<File> leftovers = new ArrayList<>();
 
     /** Los ajustes, {@code null} los dos si el zip no los trae. {@code entries}: por su nombre con "/". */
     ImportBlocks(final File root, final NeoBackup.Mode mode, final ImportZip z, final Map<String, ZipEntry> entries,
@@ -84,6 +99,9 @@ final class ImportBlocks {
             }
         }
         this.decks = any;
+        if (add) {
+            campaigns(root, entries.keySet());
+        }
         final Set<String> theirEvents = events(root, z, entries, folders);
         if (theirs == null) {
             return;
@@ -235,6 +253,86 @@ final class ImportBlocks {
     /** Con Anadir: si ese fichero es de algo que no entra. */
     boolean skips(final String entry) {
         return skipped.contains(entry) || skipped.contains(folderOf(entry));
+    }
+
+    /** Con Anadir: si es de una campanya que entra. Lo que haya con ese nombre es un resto de otra. */
+    boolean enters(final String entry) {
+        return whole.contains(entry);
+    }
+
+    /** Lo del jugador que hay que apartar para que una campanya no entre mezclada con otra. */
+    List<File> leftovers() {
+        return leftovers;
+    }
+
+    /**
+     * Una campanya entra con todos sus ficheros o con ninguno: el juego recupera una
+     * estropeada de su ".dat.bak", y con el de otra le daria al jugador la de otra
+     * (26-12-2026). Va por el nombre y no por una lista de extensiones, que con la
+     * siguiente se quedaria corta.
+     */
+    private void campaigns(final File root, final Set<String> entries) {
+        final File saves = new File(root, SAVES);
+        final String folder = NeoBackup.DATA + SAVES;
+        final Set<String> files = new LinkedHashSet<>();
+        for (final String e : entries) {
+            // Las carpetas de dentro no son de ninguna: el motor no las mira.
+            if (e.startsWith(folder) && e.indexOf('/', folder.length()) < 0) {
+                files.add(e.substring(folder.length()));
+            }
+        }
+        // En Windows, en macOS y en Android "ana.torneo" es de "Ana". Se nota en el zip
+        // que se esta importando, que siempre esta.
+        final boolean anyCase = new File(root, NeoBackup.PENDING.toUpperCase(Locale.ROOT)).exists();
+        final Map<String, String> incoming = new TreeMap<>(
+                anyCase ? String.CASE_INSENSITIVE_ORDER : Comparator.<String>naturalOrder());
+        for (final String f : files) {
+            if (f.endsWith(SAVE)) {
+                final String name = f.substring(0, f.length() - SAVE.length());
+                incoming.putIfAbsent(name, name);
+            }
+        }
+        for (final String f : files) {
+            final String name = campaignOf(f, saves, incoming);
+            final String same = name == null ? null : incoming.get(name);
+            // Si trae "Ana" y "ana", aqui serian la misma: entra la primera.
+            if (name != null && (hasSave(saves, name)
+                    || same != null && !same.equals(name) && files.contains(name + SAVE))) {
+                skipped.add(folder + f);
+            } else if (same != null) {
+                whole.add(folder + f);
+            }
+        }
+        final File[] mine = saves.listFiles();
+        for (final File f : mine == null ? new File[0] : mine) {
+            final String name = campaignOf(f.getName(), saves, incoming);
+            // Lo que no va en la copia previa se queda: puede ser lo unico que hay de la suya.
+            if (name != null && incoming.containsKey(name) && !hasSave(saves, name)
+                    && !f.isDirectory() && NeoBackup.wanted(f.getName())) {
+                leftovers.add(f);
+            }
+        }
+    }
+
+    /**
+     * De que campanya es ese fichero, o {@code null}. Los nombres llevan puntos:
+     * "Ana.B.torneo" es de "Ana.B" si la hay, en el zip o en el disco, y si no de "Ana".
+     */
+    private static String campaignOf(final String file, final File saves, final Map<String, String> incoming) {
+        if (file.endsWith(COPY)) {
+            return file.substring(0, file.length() - COPY.length());
+        }
+        for (int dot = file.lastIndexOf('.'); dot > 0; dot = file.lastIndexOf('.', dot - 1)) {
+            final String name = file.substring(0, dot);
+            if (incoming.containsKey(name) || hasSave(saves, name)) {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasSave(final File saves, final String campaign) {
+        return ImportJournal.exists(new File(saves, campaign + SAVE));
     }
 
     /** Si esa clave es de un bloque, y no se funde suelta. */

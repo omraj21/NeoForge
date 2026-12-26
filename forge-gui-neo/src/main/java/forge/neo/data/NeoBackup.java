@@ -113,7 +113,7 @@ public final class NeoBackup {
     }
 
     public enum Mode {
-        /** Lo que ya tienes no se toca: solo entra lo que falta. */
+        /** Lo que ya tienes no se toca: solo entra lo que falta, y lo que va junto, entero ({@link ImportBlocks}). */
         ADD,
         /** Queda como en el zip (lo tuyo va antes a una copia). */
         REPLACE
@@ -546,6 +546,7 @@ public final class NeoBackup {
             throws IOException {
         final Work w = new Work();
         final Set<File> created = new LinkedHashSet<>();
+        final List<File> replaced = new ArrayList<>();
         try (ImportZip z = new ImportZip(zip, probe.maxEntries, probe.maxBytes)) {
             // Por su nombre con "/": hay que verlos todos antes de decidir ninguno.
             final Map<String, ZipEntry> entries = new LinkedHashMap<>();
@@ -571,23 +572,25 @@ public final class NeoBackup {
             for (final Map.Entry<String, ZipEntry> e : entries.entrySet()) {
                 final String name = e.getValue().getName();
                 final File dest = destination(places, name);
-                if (mode == Mode.ADD && (blocks.skips(e.getKey()) || ImportJournal.exists(dest))) {
+                final boolean there = ImportJournal.exists(dest);
+                if (mode == Mode.ADD && (blocks.skips(e.getKey()) || there && !blocks.enters(e.getKey()))) {
                     w.kept++;
                     continue;
                 }
                 w.files.put(name, dest);
-                if (mode == Mode.ADD) {
+                // Si es un resto, el diario lo tiene que devolver, y no borrar.
+                if (mode == Mode.ADD && !there) {
                     created.add(dest);
                 }
             }
+            for (final File f : blocks.leftovers()) {
+                refuseAside(f);
+                replaced.add(f);
+            }
         }
-        final List<File> replaced = new ArrayList<>();
         for (final Group g : w.groups) {
             for (final File f : where(places, g)) {
-                // Sin diario no se sabe de que es, y puede ser lo unico que quede.
-                if (ImportJournal.exists(ImportJournal.aside(f))) {
-                    throw new Refused("interrupted: " + ImportJournal.aside(f));
-                }
+                refuseAside(f);
                 if (mode == Mode.REPLACE || g == Group.SETTINGS) {
                     replaced.add(f);
                 }
@@ -595,6 +598,13 @@ public final class NeoBackup {
         }
         w.journal = ImportJournal.of(places.root, zip, created, replaced);
         return w;
+    }
+
+    /** Con algo ya apartado al lado, no: sin diario no se sabe de que es, y puede ser lo unico que quede. */
+    private static void refuseAside(final File f) throws IOException {
+        if (ImportJournal.exists(ImportJournal.aside(f))) {
+            throw new Refused("interrupted: " + ImportJournal.aside(f));
+        }
     }
 
     /** Donde guarda este dispositivo un grupo: lo que Reemplazar sustituye entero. */

@@ -198,7 +198,7 @@ public final class BackupCheck {
             realContents(tmp);
             failures(tmp);
             leftHalfway(tmp);
-            everyStep(tmp);
+            everyStep(new File(tmp, "pasos"), "", incoming(new File(tmp, "pasos.zip")));
             unfinishedUndo(tmp);
             refusals(tmp);
             ownFiles(tmp);
@@ -207,6 +207,7 @@ public final class BackupCheck {
             events(tmp);
             seasons(tmp);
             withoutDecks(tmp);
+            campaigns(tmp);
             limits(tmp);
             damaged(tmp);
         } finally {
@@ -330,8 +331,8 @@ public final class BackupCheck {
     // ------------------------------------------------------------------
     // Deshacer (26-12-2026)
 
-    /** Un jugador con algo en cada sitio, para comparar antes y despues. */
-    private static File player(final File root) throws IOException {
+    /** Un jugador con algo en cada sitio, para comparar antes y despues. {@code more}: otros ficheros, y lo que llevan. */
+    private static File player(final File root, final String... more) throws IOException {
         write(root, "decks/commander/Mio.dck", "mio");
         write(root, "decks/commander/Los dos.dck", "el mio");
         write(root, "decks/X.broken-heart.dck", "un mazo como otro");
@@ -344,6 +345,9 @@ public final class BackupCheck {
         write(root, "preferences/forge.preferences", "del motor");
         writeProps(root, SETTINGS, "uiScale", "0.8", "aiProfile", "Cautious", "playerName", "Ñandú 日本");
         writeProps(root, SETTINGS + ".bak", "aiProfile", "El de antes");
+        for (int i = 0; i + 1 < more.length; i += 2) {
+            write(root, more[i], more[i + 1]);
+        }
         return root;
     }
 
@@ -533,11 +537,16 @@ public final class BackupCheck {
                 "ha hecho algo con un diario ilegible:" + bad);
     }
 
-    /** Un fallo o un corte en CADA paso, y no solo en los que se nos ocurren. */
-    private static void everyStep(final File tmp) throws IOException {
-        final File zip = incoming(new File(tmp, "pasos.zip"));
+    /**
+     * Un fallo o un corte en CADA paso, y no solo en los que se nos ocurren.
+     *
+     * @param folder donde poner al jugador, una vez por paso
+     * @param more   lo que tiene, ademas de lo de {@link #player}
+     */
+    private static void everyStep(final File folder, final String what, final File zip, final String... more)
+            throws IOException {
         for (final NeoBackup.Mode mode : NeoBackup.Mode.values()) {
-            final File whole = player(new File(tmp, "entera-" + mode));
+            final File whole = player(new File(folder.getPath() + "-entera-" + mode), more);
             importar(whole, zip, mode);
             final Map<String, String> imported = undated(whole);
             for (final boolean cut : new boolean[] {false, true}) {
@@ -545,7 +554,7 @@ public final class BackupCheck {
                 int n = cut ? 1 : 0; // el primero es antes de tocar nada: no hay corte que valga
                 Stop stop;
                 do {
-                    final File root = player(new File(tmp, "pasos"));
+                    final File root = player(folder, more);
                     final Map<String, String> before = data(root);
                     NeoBackup.stage(root, zip, mode);
                     stop = new Stop("", ++n, cut);
@@ -565,15 +574,15 @@ public final class BackupCheck {
                     delete(root);
                 } while (stop.step != null);
                 check(bad.length() == 0 && n > 12,
-                        mode + ": " + (cut ? "un corte" : "un fallo") + " en cualquiera de sus " + (n - 1)
+                        mode + what + ": " + (cut ? "un corte" : "un fallo") + " en cualquiera de sus " + (n - 1)
                                 + " pasos deja lo de antes entero o lo importado entero",
-                        mode + ": " + (cut ? "un corte" : "un fallo") + " deja datos a medias en" + bad);
+                        mode + what + ": " + (cut ? "un corte" : "un fallo") + " deja datos a medias en" + bad);
 
                 // El arranque que deshace, y que tambien falla o se corta en cada paso.
                 bad.setLength(0);
                 n = 0;
                 do {
-                    final File root = player(new File(tmp, "pasos"));
+                    final File root = player(folder, more);
                     final Map<String, String> before = data(root);
                     NeoBackup.stage(root, zip, mode);
                     cutAt(root, new Stop("done", 1, true));
@@ -588,9 +597,9 @@ public final class BackupCheck {
                     delete(root);
                 } while (stop.step != null);
                 check(bad.length() == 0 && n > 6,
-                        mode + ": y si " + (cut ? "se corta" : "falla") + " tambien al deshacer, en cualquiera de sus "
+                        mode + what + ": y si " + (cut ? "se corta" : "falla") + " tambien al deshacer, en cualquiera de sus "
                                 + (n - 1) + " pasos, lo acaba el siguiente arranque",
-                        mode + ": deshacer no se puede repetir en" + bad);
+                        mode + what + ": deshacer no se puede repetir en" + bad);
             }
         }
     }
@@ -1038,6 +1047,114 @@ public final class BackupCheck {
         final String[] out = java.util.Arrays.copyOf(a, a.length + b.length);
         System.arraycopy(b, 0, out, a.length, b.length);
         return out;
+    }
+
+    // ------------------------------------------------------------------
+    // Una campanya de la Quest, con todos sus ficheros o con ninguno (26-12-2026)
+
+    private static final String SAVES = "quest/saves/";
+
+    private static void campaigns(final File tmp) throws IOException {
+        // Que se comprueba, lo que tiene, lo que trae el zip y lo que queda.
+        final String[][] cases = {
+            {"de una campanya que ya tienes no entra nada, tampoco lo que te falta o no se conoce",
+                "Ana.dat, Ana.torneo", "Ana.dat, Ana.dat.bak, Ana.torneo, Ana.coliseo-pagado, Ana.algo.nuevo",
+                "mia Ana.dat, mia Ana.torneo"},
+            {"una que no tienes entra con todos sus ficheros",
+                "Otra.dat, Otra.torneo", "Ana.dat, Ana.dat.bak, Ana.torneo, Ana.coliseo-pagado, Ana.algo.nuevo",
+                "mia Otra.dat, mia Otra.torneo, suya Ana.dat, suya Ana.dat.bak, suya Ana.torneo, suya Ana.coliseo-pagado, "
+                    + "suya Ana.algo.nuevo"},
+            {"y sin nada de lo que dejo otra tuya que se llamaba igual y borraste",
+                "Ana.dat.bak, Ana.torneo, Ana.torneo-en-juego, Ana.neo-rivales, Ana.algo.nuevo, Anabel.torneo, Ana 2.torneo",
+                "Ana.dat, Ana.torneo, Ana.vitrina",
+                "mia Anabel.torneo, mia Ana 2.torneo, suya Ana.dat, suya Ana.torneo, suya Ana.vitrina"},
+            {"lo que el juego aparto por ilegible se queda, que no va en la copia previa",
+                "Ana.dat.broken-20261226-101112-131, Ana.torneo", "Ana.dat",
+                "mia Ana.dat.broken-20261226-101112-131, suya Ana.dat"},
+            {"Ana.B no es de Ana: entra entera, sin sus restos y sin tocar los de Ana",
+                "Ana.dat, Ana.torneo, Ana.B.torneo", "Ana.B.dat, Ana.B.vitrina, Ana.vitrina",
+                "mia Ana.dat, mia Ana.torneo, suya Ana.B.dat, suya Ana.B.vitrina"},
+            {"y al reves",
+                "Ana.B.dat, Ana.B.torneo, Ana.torneo", "Ana.dat, Ana.vitrina, Ana.B.vitrina",
+                "mia Ana.B.dat, mia Ana.B.torneo, suya Ana.dat, suya Ana.vitrina"},
+            {"si entra una que se llama Ana.dat, la copia de Ana sigue siendo de Ana",
+                "Ana.dat, Ana.dat.bak, Ana.torneo", "Ana.dat.dat, Ana.dat.dat.bak, Ana.dat.torneo",
+                "mia Ana.dat, mia Ana.dat.bak, mia Ana.torneo, suya Ana.dat.dat, suya Ana.dat.dat.bak, suya Ana.dat.torneo"},
+            {"y al reves tambien",
+                "Ana.dat.dat, Ana.dat.torneo, Ana.dat.bak", "Ana.dat, Ana.dat.bak, Ana.torneo",
+                "mia Ana.dat.dat, mia Ana.dat.torneo, suya Ana.dat, suya Ana.dat.bak, suya Ana.torneo"},
+            {"un fichero de una que ya tienes no entra aunque el zip no traiga su .dat",
+                "Ana.dat", "Ana.torneo, Ana.dat.bak", "mia Ana.dat"},
+            {"y si no la tiene nadie entra lo que te falte",
+                "Ana.torneo", "Ana.torneo, Ana.vitrina, Ana.dat.bak",
+                "mia Ana.torneo, suya Ana.vitrina, suya Ana.dat.bak"},
+            {"lo que no es de ninguna, igual, y lo de una carpeta no es de ninguna",
+                "notas.txt, sub/Ana.dat", "Ana.dat, notas.txt, otras.txt, sub/Ana.dat, sub/Ana.vitrina",
+                "mia notas.txt, mia sub/Ana.dat, suya Ana.dat, suya otras.txt, suya sub/Ana.vitrina"},
+        };
+        for (final String[] c : cases) {
+            campaign(new File(tmp, "campanya-" + ++folders), c[0], c[1], c[2], c[3]);
+        }
+
+        // En Windows, en macOS y en Android "ana.torneo" y "Ana.torneo" son el mismo.
+        final String[] any = {"ana.torneo, ANA.neo-rivales", "Ana.dat, Ana.torneo, ana.vitrina",
+            "suya Ana.dat, suya Ana.torneo, suya ana.vitrina"};
+        final File ignores = new File(tmp, "sin-mayusculas");
+        write(ignores, NeoBackup.PENDING.toUpperCase(Locale.ROOT), "");
+        campaign(ignores, "sin distinguir mayusculas, los restos de ana son de Ana", any[0], any[1], any[2]);
+        final File twins = new File(tmp, "gemelas");
+        write(twins, NeoBackup.PENDING.toUpperCase(Locale.ROOT), "");
+        campaign(twins, "y si el zip trae las dos, que aqui serian la misma, entra la primera",
+                "Otra.dat", "Ana.dat, Ana.torneo, ana.dat, ana.vitrina", "mia Otra.dat, suya Ana.dat, suya Ana.torneo");
+        if (!new File(tmp.getPath().toUpperCase(Locale.ROOT)).exists()) {
+            campaign(new File(tmp, "mayusculas"), "y si se distinguen, ana es otra", any[0], any[1],
+                    "mia ana.torneo, mia ANA.neo-rivales, " + any[2]);
+        }
+
+        final File zip = zip(new File(tmp, "campanya.zip"), "data/" + SAVES + "Ana.dat", "suya",
+                "data/" + SAVES + "Ana.torneo", "suyo", "data/" + SAVES + "Ana.vitrina", "suya",
+                "data/" + SETTINGS, "nuevo=1\n", NeoBackup.MANIFEST, "format=1\n");
+        final String[] left = {SAVES + "Ana.torneo", "el de antes", SAVES + "Ana.torneo-en-juego", "",
+            SAVES + "Ana.neo-rivales", "los de antes", SAVES + "Ana.1\\2.torneo", "con una barra que no es de carpeta"};
+        everyStep(new File(tmp, "restos"), " con restos de una campanya", zip, left);
+        refused(player(new File(tmp, "resto-apartado"), join(left, new String[] {
+            SAVES + "Ana.torneo" + ImportJournal.ASIDE, "la unica copia"})), zip, NeoBackup.Mode.ADD,
+                "al lado de un resto hay un " + ImportJournal.ASIDE + " y no se sabe de que es");
+    }
+
+    /**
+     * Anyade a quien tiene esos ficheros en quest/saves un zip con esos otros, y compara todos los que
+     * quedan. Por dentro dicen de quien son. De lo que se quita tiene que haber copia.
+     */
+    private static void campaign(final File root, final String what, final String mine, final String theirs,
+                                 final String want) throws IOException {
+        for (final String f : mine.split(", ")) {
+            write(root, SAVES + f, "mia " + f);
+        }
+        String[] entries = {NeoBackup.MANIFEST, "format=1\n"};
+        for (final String f : theirs.split(", ")) {
+            entries = join(entries, new String[] {"data/" + SAVES + f, "suya " + f});
+        }
+        final Map<String, String> expected = new TreeMap<>();
+        for (final String f : want.split(", ")) {
+            expected.put(SAVES + f.substring(f.indexOf(' ') + 1), f);
+        }
+        final Properties r = importar(root, zip(new File(root.getPath() + ".zip"), entries), NeoBackup.Mode.ADD);
+        final Map<String, String> now = tree(root, "quest");
+        now.keySet().removeIf(f -> f.endsWith("/"));
+        final StringBuilder lost = new StringBuilder();
+        for (final String f : mine.split(", ")) {
+            if (!("mia " + f).equals(now.get(SAVES + f)) && (r.getProperty("backup") == null
+                    || !names(new File(r.getProperty("backup"))).contains("data/" + SAVES + f))) {
+                lost.append(" [").append(f).append(']');
+            }
+        }
+        final long entered = expected.values().stream().filter(f -> f.startsWith("suya ")).count();
+        check(r.getProperty("error") == null && expected.equals(now) && lost.length() == 0
+                        && String.valueOf(entered).equals(r.getProperty("written"))
+                        && String.valueOf(theirs.split(", ").length - entered).equals(r.getProperty("kept")),
+                "Anadir: " + what,
+                "Anadir: no se cumple que " + what + ": " + r + " " + now.values() + ", sin copia:" + lost);
     }
 
     // ------------------------------------------------------------------
