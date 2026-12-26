@@ -50,11 +50,16 @@ public final class DeckNames {
         return false;
     }
 
-    /** Ese nombre, o "X (2)", "X (3)"... hasta dar con uno que no pise a nadie. */
+    /**
+     * Ese nombre, o "X (2)", "X (3)"... hasta dar con uno que no pise a nadie. Sale
+     * como lo guarda el motor: "AC/DC" es "AC_DC", y un draft recien guardado se
+     * buscaba con la barra y no estaba (26-12-2026).
+     */
     public static String free(final IStorage<? extends DeckBase> store, final String name) {
-        String free = name;
+        final String base = new Deck(name).getName();
+        String free = base;
         for (int n = 2; taken(store, free, null); n++) {
-            free = name + " (" + n + ")";
+            free = base + " (" + n + ")";
         }
         return free;
     }

@@ -1601,6 +1601,8 @@ public final class DeckRulesCheck {
                         && untouched.getAsBoolean());
         check("Nombres: el libre para \"Aggro?\" es \"Aggro? (2)\"",
                 "Aggro? (2)".equals(DeckNames.free(store, "Aggro?")));
+        check("Nombres: el libre es como lo guarda el motor, que cambia la barra",
+                "AC_DC".equals(DeckNames.free(store, "AC/DC")));
 
         final DeckEditor open = DeckEditor.copyOf(new CollectionContext(format, col), store.get("Control"));
         check("Nombres: el editor avisa con el fichero de otro, y no con el suyo en mayusculas",
