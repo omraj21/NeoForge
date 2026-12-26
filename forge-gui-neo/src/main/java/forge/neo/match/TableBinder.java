@@ -397,28 +397,36 @@ public class TableBinder {
         // Donde estaba cada equipo o aura ANTES de recolocar (attachmentsMoved).
         table.noteAttachmentsBefore();
 
-        if (seats > 1) {
-            // Viendolos a todos no hay "rival a la vista" que pueda cambiar, y
-            // por tanto tampoco la sustitucion de mesa que habia que dejar sin
-            // animar. Cada asiento tiene su jugador fijo mientras dure.
-            shownOpponent = null;
-            applyPlayer(gv, bottom, -1);
-            for (int i = 0; i < seated.size(); i++) {
-                applyPlayer(gv, seated.get(i), i);
-            }
-        } else {
-            // Cambio de rival a la vista: la mesa de arriba se sustituye entera
-            // y no se puede animar como si se hubiera muerto todo.
-            if (top != null && !top.equals(shownOpponent)) {
-                table.skipOpponentRemovalAnimation();
-            }
-            shownOpponent = top;
+        // Los lados de todos con UN repintado (ver TableScreen.batch), y antes
+        // de lo de abajo: las flechas del combate y lo enganchado buscan las
+        // cartas ya puestas. Con uno por lado, ademas, el de tu lado gastaba el
+        // "sin animar" del cambio de rival con las cartas del de antes.
+        final PlayerView me = bottom;
+        final PlayerView rival = top;
+        table.batch(() -> {
+            if (seats > 1) {
+                // Viendolos a todos no hay "rival a la vista" que pueda cambiar, y
+                // por tanto tampoco la sustitucion de mesa que habia que dejar sin
+                // animar. Cada asiento tiene su jugador fijo mientras dure.
+                shownOpponent = null;
+                applyPlayer(gv, me, -1);
+                for (int i = 0; i < seated.size(); i++) {
+                    applyPlayer(gv, seated.get(i), i);
+                }
+            } else {
+                // Cambio de rival a la vista: la mesa de arriba se sustituye entera
+                // y no se puede animar como si se hubiera muerto todo.
+                if (rival != null && !rival.equals(shownOpponent)) {
+                    table.skipOpponentRemovalAnimation();
+                }
+                shownOpponent = rival;
 
-            applyPlayer(gv, bottom, -1);
-            if (top != null) {
-                applyPlayer(gv, top, 0);
+                applyPlayer(gv, me, -1);
+                if (rival != null) {
+                    applyPlayer(gv, rival, 0);
+                }
             }
-        }
+        });
 
         table.setPhase(gv.getPhase());
         table.getPhaseRail().setPlanes(activePlanes(gv));
