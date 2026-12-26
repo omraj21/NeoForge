@@ -4,7 +4,6 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import forge.deck.Deck;
@@ -202,7 +201,7 @@ public final class DeckCollections {
         final IStorage<Deck> to = format.storage();
         int moved = 0;
         for (final Deck d : new ArrayList<>(decks(format, name))) {
-            final Deck copy = new Deck(d, freeName(to, d.getName()));
+            final Deck copy = new Deck(d, DeckNames.free(to, d.getName()));
             to.add(copy);
             if (!to.contains(copy.getName())) {
                 return -1;
@@ -314,10 +313,10 @@ public final class DeckCollections {
         }
         // Si ya es una copia ("X (3)"), la siguiente parte de "X", no de "X (3) (2)".
         final String root = base.replaceFirst("\\s\\(\\d+\\)$", "");
-        if (!store.contains(root + " (2)")) {
+        if (!DeckNames.taken(store, root + " (2)", null)) {
             return root + " (2)";
         }
-        return freeName(store, root);
+        return DeckNames.free(store, root);
     }
 
     /**
@@ -351,7 +350,7 @@ public final class DeckCollections {
         if (dst == src) {
             return null;
         }
-        if (dst.contains(deck.getName())) {
+        if (DeckNames.taken(dst, deck.getName(), null)) {
             return "home.collection.error.taken";
         }
         dst.add(new Deck(deck, deck.getName()));
@@ -362,18 +361,5 @@ public final class DeckCollections {
             src.delete(deck.getName());
         }
         return null;
-    }
-
-    /** Un nombre que no este cogido en ese almacen: "X", "X (2)", "X (3)"... */
-    private static String freeName(final IStorage<Deck> in, final String base) {
-        if (!in.contains(base)) {
-            return base;
-        }
-        for (int i = 2; ; i++) {
-            final String n = String.format(Locale.ROOT, "%s (%d)", base, i);
-            if (!in.contains(n)) {
-                return n;
-            }
-        }
     }
 }
