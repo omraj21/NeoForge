@@ -1227,8 +1227,7 @@ public final class DeckEditor {
         for (final Map.Entry<PaperCard, Integer> e : deck.getMain()) {
             all.add(e);
         }
-        final Comparator<PaperCard> order = orderOf(deckSort, deckSortReversed, "");
-        all.sort((a, b) -> order.compare(a.getKey(), b.getKey()));
+        sortNamed(all, Map.Entry::getKey, orderOf(deckSort, deckSortReversed, ""));
         final List<String> keys = new ArrayList<>();
         final Map<String, List<Map.Entry<PaperCard, Integer>>> buckets = new LinkedHashMap<>();
         for (final Map.Entry<PaperCard, Integer> e : all) {
@@ -1261,8 +1260,7 @@ public final class DeckEditor {
         }
         // El orden que haya elegido el jugador (ver deckSort); de fabrica, por
         // coste y luego por nombre, que es lo que habia.
-        final Comparator<PaperCard> order = orderOf(deckSort, deckSortReversed, "");
-        out.sort((a, b) -> order.compare(a.getKey(), b.getKey()));
+        sortNamed(out, Map.Entry::getKey, orderOf(deckSort, deckSortReversed, ""));
         return out;
     }
 
@@ -3397,8 +3395,9 @@ public final class DeckEditor {
 
         // Se ordena ANTES de cortar en las mil primeras: despues del corte
         // faltaria lo de abajo (lo ultimo, lo mas caro, de lo que mas tienes).
-        hits.sort(group == Group.NONE ? orderOf(sort, sortReversed, q)
-                : Comparator.comparingInt(this::groupRank).thenComparing(orderOf(sort, sortReversed, q)));
+        final Comparator<Named> order = orderOf(sort, sortReversed, q);
+        sortNamed(hits, c -> c, group == Group.NONE ? order
+                : Comparator.comparingInt((Named n) -> groupRank(n.card())).thenComparing(order));
 
         final int total = hits.size();
         return new SearchResult(
@@ -3418,8 +3417,8 @@ public final class DeckEditor {
      * @param q lo buscado, para que por nombre salga primero lo que EMPIEZA
      *          por ello (escribes "sol" y quieres el Sol Ring arriba)
      */
-    private Comparator<PaperCard> orderOf(final Sort wanted, final boolean reversed, final String q) {
-        final Comparator<PaperCard> byName = Comparator.comparing(DeckEditor::sortName);
+    private Comparator<Named> orderOf(final Sort wanted, final boolean reversed, final String q) {
+        final Comparator<Named> byName = Comparator.comparing(Named::sorted);
         final Sort s = wanted == null ? Sort.NAME : wanted;
         Predicate<PaperCard> missing = c -> false;
         Comparator<PaperCard> key;
@@ -3485,16 +3484,44 @@ public final class DeckEditor {
             key = key.reversed();
         }
         final Predicate<PaperCard> last = missing;
-        return Comparator.comparing((PaperCard c) -> last.test(c)).thenComparing(key).thenComparing(byName);
+        return Comparator.comparing((Named n) -> last.test(n.card())).thenComparing(Named::card, key).thenComparing(byName);
     }
 
     /** Por nombre: lo que empieza por lo buscado primero, y luego A-Z (o Z-A). */
-    private static Comparator<PaperCard> byNameFirst(final String q, final boolean reversed) {
-        final Comparator<PaperCard> byName = Comparator.comparing(DeckEditor::sortName);
+    private static Comparator<Named> byNameFirst(final String q, final boolean reversed) {
+        final Comparator<Named> byName = Comparator.comparing(Named::sorted);
         final String typed = q == null ? "" : q;
         return Comparator
-                .comparingInt((PaperCard c) -> !typed.isEmpty() && displayName(c).startsWith(typed) ? 0 : 1)
+                .comparingInt((Named n) -> !typed.isEmpty() && n.shown().startsWith(typed) ? 0 : 1)
                 .thenComparing(reversed ? byName.reversed() : byName);
+    }
+
+    /**
+     * Una carta con sus nombres YA calculados. Traducirlo y quitarle las tildes
+     * en cada comparacion era casi todo lo que tardaba una busqueda ancha en
+     * espanyol (26-12-2026). Dura lo que un orden: si cambia el idioma o el
+     * arte, no hay nada guardado que se quede viejo.
+     */
+    private record Named(PaperCard card, String shown, String sorted) {
+
+        static Named of(final PaperCard card) {
+            final String shown = displayName(card);
+            return new Named(card, shown, org.apache.commons.lang3.StringUtils.stripAccents(shown));
+        }
+    }
+
+    /** Ordena cartas (o entradas del mazo) calculando el nombre de cada una una sola vez. */
+    private static <T> void sortNamed(final List<T> list, final java.util.function.Function<T, PaperCard> cardOf,
+                                      final Comparator<Named> order) {
+        final List<Map.Entry<Named, T>> named = new ArrayList<>(list.size());
+        for (final T item : list) {
+            named.add(Map.entry(Named.of(cardOf.apply(item)), item));
+        }
+        named.sort(Map.Entry.comparingByKey(order));
+        list.clear();
+        for (final Map.Entry<Named, T> n : named) {
+            list.add(n.getValue());
+        }
     }
 
     /** El orden de tipos de un mazo: criaturas primero, tierras al final. */
@@ -3563,7 +3590,7 @@ public final class DeckEditor {
      * codigo), y con el orden al reves salia el primero.
      */
     private static String sortName(final PaperCard card) {
-        return org.apache.commons.lang3.StringUtils.stripAccents(displayName(card));
+        return Named.of(card).sorted();
     }
 
     /** Solo las cartas, cuando el total da igual. */
@@ -3779,9 +3806,7 @@ public final class DeckEditor {
                 hits.add(c);
             }
         }
-        hits.sort(Comparator
-                .comparingInt((PaperCard c) -> displayName(c).startsWith(q) ? 0 : 1)
-                .thenComparing(DeckEditor::sortName));
+        sortNamed(hits, c -> c, byNameFirst(q, false));
         return hits.size() > limit ? new ArrayList<>(hits.subList(0, limit)) : hits;
     }
 
