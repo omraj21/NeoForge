@@ -343,6 +343,7 @@ public final class DraftCheck {
         } else {
             ok = false;
         }
+        ok &= ranksFollowTheGrid();
 
         System.out.println();
         System.out.printf(Locale.ROOT,
@@ -351,6 +352,31 @@ public final class DraftCheck {
         System.out.println(ok
                 ? "  OK - el rating de CardRanker es determinista y cabe en la pastilla"
                 : "  FALLO - revisa DraftScreen.refresh/refreshRanking");
+    }
+
+    /**
+     * Cada nota, en su carta: la pantalla pinta el sobre ordenado y el motor lo
+     * guarda en otro orden, que es por el que se repartian las notas al tocar
+     * el ajuste (26-12-2026).
+     */
+    private static boolean ranksFollowTheGrid() {
+        final forge.card.CardEdition dom = forge.model.FModel.getMagicDb().getEditions().get("DOM");
+        final NeoDraft draft = dom == null ? null : NeoDraft.start(dom);
+        final List<PaperCard> engine = draft == null ? List.of() : draft.currentCards();
+        final forge.neo.ui.DraftScreen.Shown shown = new forge.neo.ui.DraftScreen.Shown(engine);
+        int wrong = 0;
+        int moved = 0;
+        for (int i = 0; i < engine.size(); i++) {
+            final Integer own = DraftRank.of(shown.cards().get(i));
+            wrong += java.util.Objects.equals(own, shown.rank(i)) ? 0 : 1;
+            moved += java.util.Objects.equals(own, DraftRank.of(engine.get(i))) ? 0 : 1;
+        }
+        System.out.println();
+        System.out.printf(Locale.ROOT,
+                "  Rating en la rejilla: %d cartas, %d con la nota de otra (por el orden del motor serian %d)%n",
+                engine.size(), wrong, moved);
+        // Si los dos ordenes dieran las mismas notas, no se probaria nada.
+        return wrong == 0 && moved > 0;
     }
 
     /**
