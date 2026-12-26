@@ -696,7 +696,8 @@ et}) y no se tocan.
 
     /**
      * Abre el constructor con un mazo importado que no se pudo guardar tal
-     * cual (cartas que no valen). Lo pone NeoApp; sin el, se avisa y punto.
+     * cual (cartas que no valen), y dice por que. Lo pone NeoApp, que espera si
+     * el jugador ya no esta en esta pantalla; sin el, se avisa y punto.
      */
     private java.util.function.Consumer<forge.neo.deck.DeckEditor> onEditImported;
 
@@ -772,7 +773,6 @@ et}) y no se tocan.
                     // Lleva algo que no vale: al constructor, con la lista dentro.
                     if (onEditImported != null) {
                         onEditImported.accept(got.editor());
-                        Toast.show(NeoText.get("home.import.fix", got.editor().getName()));
                     } else {
                         showProblem(got.editor().blockingProblem());
                     }

@@ -5021,13 +5021,17 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                 () -> showNetDecks(format));
         // Un mazo importado desde el selector que no se puede guardar tal cual
         // (cartas que no valen): al constructor, con la lista dentro y sin guardar.
+        // Un enlace puede tardar y el jugador estar ya en otra pantalla, hasta en
+        // una partida: no se le saca de ahi, espera a que vuelva (26-12-2026). Se
+        // compara con ESTA pantalla y no con el campo home, que cambia al salir.
+        final HomeScreen from = home;
         home.setOnEditImported(editor -> {
-            builder = new DeckBuilderScreen(editor, cardWidth, () -> {
-                builder = null;
-                showHome(format);
-            });
-            scene.setRoot(builder);
-            applyScale();
+            if (scene.getRoot() != from && settingsUnder != from) {
+                lateImports.computeIfAbsent(format, f -> new java.util.ArrayDeque<>()).add(editor);
+                return;
+            }
+            hideMenuSettings();
+            showImported(format, editor);
         });
         scene.setRoot(home);
         applyScale();
@@ -5035,7 +5039,34 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         final List<String> broken = forge.neo.deck.BrokenDecks.takePending();
         if (!broken.isEmpty()) {
             home.showBrokenDecks(broken);
+            return;
         }
+        // Y si no, el que se importo desde aqui y llego tarde. Solo uno: al cerrar
+        // el constructor se vuelve a pasar por aqui y sale el siguiente.
+        final java.util.Queue<forge.neo.deck.DeckEditor> late = lateImports.get(format);
+        if (late != null && !late.isEmpty()) {
+            showImported(format, late.remove());
+        }
+    }
+
+    /**
+     * Los importados que llegaron con el jugador en otra pantalla, por formato y
+     * en orden de llegada. No estan guardados en ningun sitio: perderlos aqui es
+     * perder la lista. Es una cola porque cada visita al selector puede tener su
+     * importacion en marcha. Solo en el hilo de JavaFX.
+     */
+    private final java.util.Map<NeoFormat, java.util.Queue<forge.neo.deck.DeckEditor>> lateImports =
+            new java.util.EnumMap<>(NeoFormat.class);
+
+    /** El constructor con un mazo importado que hay que arreglar, y el aviso de por que. */
+    private void showImported(final NeoFormat format, final forge.neo.deck.DeckEditor editor) {
+        builder = new DeckBuilderScreen(editor, cardWidth, () -> {
+            builder = null;
+            showHome(format);
+        });
+        scene.setRoot(builder);
+        applyScale();
+        forge.neo.ui.Toast.show(NeoText.get("home.import.fix", editor.getName()));
     }
 
     /**
