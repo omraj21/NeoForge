@@ -39,6 +39,7 @@ import forge.player.PlayerControllerHuman;
  * </ul>
  *
  * <p>Se ejecuta con {@code run.cmd autopaycheck} ({@code -Dneo.autopay.rounds=N}).
+ * Si un pago no cuadra o no se completan las rondas, acaba con error (26-12-2026).
  */
 public final class AutoPayCheck {
 
@@ -105,17 +106,15 @@ public final class AutoPayCheck {
                         if (only != null && !only.equals(way)) {
                             continue;
                         }
-                        reset(me);
-                        Thread.sleep(300L);
                         final PlayerControllerHuman ctrl = gc;
+                        reset(ctrl, me);
+                        Thread.sleep(300L);
                         if (way.startsWith("a mano")) {
                             final Card land = me.getCardsIn(ZoneType.Battlefield).stream().filter(Card::isLand).findFirst().get();
                             edt(() -> ctrl.selectCard(land.getView(), null, null));
                             Thread.sleep(400L);
                         }
-                        for (int i = 0; i < 200 && !(ctrl.getInputQueue().getInput() instanceof InputPassPriority); i++) {
-                            Thread.sleep(25L);
-                        }
+                        waitFor(ctrl, InputPassPriority.class, null);
                         if (way.equals("android")) {
                             if (androidRound(ctrl, me)) {
                                 report(r, way, me, game, bad);
@@ -131,6 +130,8 @@ public final class AutoPayCheck {
                         }
                         castWithAuto(ctrl, me);
                         if (way.contains("undo")) {
+                            // Sin la prioridad de vuelta, el motor no hace caso al "Undo".
+                            waitFor(ctrl, InputPassPriority.class, null);
                             edt(ctrl::undoLastAction);
                             Thread.sleep(600L);
                             final String afterUndo = count(me);
@@ -168,17 +169,53 @@ public final class AutoPayCheck {
         System.out.printf(Locale.ROOT, "%n  rondas completas: %d de %d%n", done[0], rounds);
         bad.forEach(n -> System.out.println("  - " + n));
         System.out.println(bad.isEmpty() ? "\n  todo cuadra" : "\n  " + bad.size() + " pagos que no cuadran");
+        if (!bad.isEmpty() || done[0] < rounds) {
+            throw new IllegalStateException(bad.size() + " pagos que no cuadran, "
+                    + done[0] + " de " + rounds + " rondas completas");
+        }
     }
 
     /**
      * Todo destapado y la reserva vacia. Los Guttersnipe lanzados se quedan en
      * el stack (la prueba retiene la prioridad): hay uno por ronda en la mano.
+     *
+     * <p>"Undo" vuelve a la mesa que el motor guardo al dar la prioridad. Aqui
+     * se destapa a sus espaldas, asi que hay que pedirsela otra vez: si no,
+     * deshacer devolvia las tierras giradas (26-12-2026).
      */
-    private static void reset(final Player me) {
+    private static void reset(final PlayerControllerHuman ctrl, final Player me) throws InterruptedException {
+        if (ctrl.getInputQueue().getInput() instanceof InputPayMana) {
+            edt(ctrl::selectButtonCancel);   // el pago a medias de una ronda fallida no estropea las demas
+        }
+        waitFor(ctrl, InputPassPriority.class, null);
         for (final Card c : me.getCardsIn(ZoneType.Battlefield)) {
             c.untap();
         }
         me.getManaPool().clearPool(false);
+        if (ctrl.getInputQueue().getInput() instanceof InputPassPriority old) {
+            edt(old::restartPrompt);
+            waitFor(ctrl, InputPassPriority.class, old);
+        }
+        handBefore = inHand(me);
+        stuck = false;
+    }
+
+    /**
+     * Hasta 10 s (con el PC ocupado, menos no llega) a que el aviso sea de ese
+     * tipo y no {@code old}. Se mira en el {@code InputProxy}, que es quien
+     * recibe los clics: la cola lo sabe un instante antes, y un clic dado
+     * entonces se pierde (26-12-2026).
+     */
+    private static boolean waitFor(final PlayerControllerHuman ctrl, final Class<?> type, final Object old)
+            throws InterruptedException {
+        for (int i = 0; i < 10_000; i++) {
+            final Object now = ctrl.getInputProxy().getInput();
+            if (type.isInstance(now) && now != old) {
+                return true;
+            }
+            Thread.sleep(1L);
+        }
+        return false;
     }
 
     private static void castWithAuto(final PlayerControllerHuman ctrl, final Player me) throws InterruptedException {
@@ -191,15 +228,10 @@ public final class AutoPayCheck {
         if (spell == null) {
             return;
         }
-        for (int i = 0; i < 200 && !(ctrl.getInputQueue().getInput() instanceof InputPassPriority); i++) {
-            Thread.sleep(25L);
-        }
+        waitFor(ctrl, InputPassPriority.class, null);
         final Card toCast = spell;
         edt(() -> ctrl.selectCard(toCast.getView(), null, null));
-        for (int i = 0; i < 40 && !(ctrl.getInputQueue().getInput() instanceof InputPayMana); i++) {
-            Thread.sleep(25L);
-        }
-        if (ctrl.getInputQueue().getInput() instanceof InputPayMana) {
+        if (waitFor(ctrl, InputPayMana.class, null)) {
             edt(ctrl::selectButtonOk);
         }
         Thread.sleep(700L);
@@ -221,15 +253,10 @@ public final class AutoPayCheck {
         if (spell == null) {
             return;
         }
-        for (int i = 0; i < 200 && !(ctrl.getInputQueue().getInput() instanceof InputPassPriority); i++) {
-            Thread.sleep(25L);
-        }
+        waitFor(ctrl, InputPassPriority.class, null);
         final Card toCast = spell;
         edt(() -> ctrl.selectCard(toCast.getView(), null, null));
-        for (int i = 0; i < 40 && !(ctrl.getInputQueue().getInput() instanceof InputPayMana); i++) {
-            Thread.sleep(25L);
-        }
-        if (ctrl.getInputQueue().getInput() instanceof InputPayMana) {
+        if (waitFor(ctrl, InputPayMana.class, null)) {
             edt(ctrl::selectButtonOk);
             Thread.sleep(Long.getLong("neo.autopay.gapMs", 5L));
             final Thread other = new Thread(() -> {
@@ -245,6 +272,7 @@ public final class AutoPayCheck {
         // Si se quedo pidiendo mana, un tercer "Auto", como el jugador.
         if (ctrl.getInputQueue().getInput() instanceof InputPayMana) {
             System.out.println("  (se quedo pidiendo mana: " + count(me) + "; tercer Auto)");
+            stuck = true;
             edt(ctrl::selectButtonOk);
             Thread.sleep(700L);
         }
@@ -270,25 +298,19 @@ public final class AutoPayCheck {
         if (land == null || spell == null) {
             return false;
         }
-        for (int i = 0; i < 200 && !(ctrl.getInputQueue().getInput() instanceof InputPassPriority); i++) {
-            Thread.sleep(10L);
-        }
+        final Object before = ctrl.getInputQueue().getInput();
         ctrl.selectCard(land.getView(), null, null);
         Thread.sleep(Long.getLong("neo.autopay.landGapMs", 0L));
         // La tierra deja su recalculo en el hilo de interfaz; el hechizo sale ya.
-        for (int i = 0; i < 400 && !(ctrl.getInputQueue().getInput() instanceof InputPassPriority); i++) {
-            Thread.sleep(1L);
-        }
+        waitFor(ctrl, InputPassPriority.class, before);
         ctrl.selectCard(spell.getView(), null, null);
-        for (int i = 0; i < 2000 && !(ctrl.getInputQueue().getInput() instanceof InputPayMana); i++) {
-            Thread.sleep(1L);
-        }
-        if (ctrl.getInputQueue().getInput() instanceof InputPayMana) {
+        if (waitFor(ctrl, InputPayMana.class, null)) {
             ctrl.selectButtonOk();
         }
         Thread.sleep(900L);
         if (ctrl.getInputQueue().getInput() instanceof InputPayMana) {
             System.out.println("  (se quedo pidiendo mana: " + count(me) + ")");
+            stuck = true;
             ctrl.selectButtonOk();
             Thread.sleep(700L);
         }
@@ -299,25 +321,29 @@ public final class AutoPayCheck {
             final List<String> bad) {
         final long tapped = tapped(me);
         final int red = me.getManaPool().getAmountOfColor(MagicColor.RED);
-        final long inHand = me.getCardsIn(ZoneType.Hand).stream()
-                .filter(c -> c.getName().equals("Guttersnipe")).count();
-        final boolean onStack = stackBefore[0] < 0 || inHand < stackBefore[0];
-        stackBefore[0] = inHand;
+        final boolean onStack = inHand(me) < handBefore;
         final Object input = CTRL[0] == null ? null : CTRL[0].getInputQueue().getInput();
         final String line = String.format(Locale.ROOT, "  ronda %d, %s: %s, Guttersnipe %s | %s %s turno de %s | entrada %s",
                 round, way, count(me), onStack ? "lanzado" : "NO lanzado", game.getPhaseHandler().getTurn(),
                 game.getPhaseHandler().getPhase(), game.getPhaseHandler().getPlayerTurn().getName(),
                 input == null ? null : input.getClass().getSimpleName());
         System.out.println(line);
-        if (!onStack || tapped != 3 || red != 0) {
+        if (!onStack || stuck || tapped != 3 || red != 0) {
             bad.add(line.trim());
         }
     }
 
     private static final PlayerControllerHuman[] CTRL = new PlayerControllerHuman[1];
 
-    /** Guttersnipe en la mano tras la ronda anterior (-1: primera). */
-    private static final long[] stackBefore = {-1};
+    /** Guttersnipe en la mano al empezar la ronda. */
+    private static long handBefore;
+
+    /** "Auto" dejo el pago abierto en esta ronda: es un fallo aunque al insistir se cierre. */
+    private static boolean stuck;
+
+    private static long inHand(final Player me) {
+        return me.getCardsIn(ZoneType.Hand).stream().filter(c -> c.getName().equals("Guttersnipe")).count();
+    }
 
     private static String count(final Player me) {
         return tapped(me) + " giradas, {R} en reserva " + me.getManaPool().getAmountOfColor(MagicColor.RED);

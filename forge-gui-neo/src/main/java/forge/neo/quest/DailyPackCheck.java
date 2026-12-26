@@ -60,6 +60,9 @@ public final class DailyPackCheck {
         System.out.println(ok
                 ? "  OK - sobre del dia: uno al dia, de las expansiones de la Quest, y apuntado"
                 : "  FALLO - revisa el sobre del dia de la Quest");
+        if (!ok) {
+            throw new IllegalStateException("el sobre del dia no ha pasado");
+        }
     }
 
     private static boolean check(final boolean good, final String what) {

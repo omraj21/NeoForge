@@ -63,6 +63,9 @@ public final class ColosseumCheck {
         System.out.println(ok
                 ? "  OK - Coliseo: precio, rivales, mazos, premio y partida a cuatro"
                 : "  FALLO - revisa el Coliseo de la Quest");
+        if (!ok) {
+            throw new IllegalStateException("el Coliseo de la Quest no ha pasado");
+        }
     }
 
     private static boolean check(final boolean good, final String what) {
@@ -93,7 +96,9 @@ public final class ColosseumCheck {
         // 02-12-2026: Ancestral Recall de premio en una Quest de Commander).
         final PaperCard ancestral = FModel.getMagicDb().getCommonCards().getCard("Ancestral Recall");
         final PaperCard solRing = FModel.getMagicDb().getCommonCards().getCard("Sol Ring");
-        if (check(ancestral != null && solRing != null, "estan Ancestral Recall y Sol Ring")) {
+        final boolean found = check(ancestral != null && solRing != null, "estan Ancestral Recall y Sol Ring");
+        ok &= found;
+        if (found) {
             ok &= check(NeoQuest.bannedHere(ancestral) && !NeoQuest.bannedHere(solRing),
                     "en Commander, Ancestral Recall prohibida y Sol Ring no");
             ok &= check(NeoQuest.withoutBanned(java.util.Arrays.asList(ancestral, solRing))

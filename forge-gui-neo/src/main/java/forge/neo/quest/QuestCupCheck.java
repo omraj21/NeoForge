@@ -47,6 +47,9 @@ public final class QuestCupCheck {
         System.out.println(ok
                 ? "  OK - torneo de la Quest: niveles, cuadro, guardado, premio y partidas"
                 : "  FALLO - revisa el torneo de la Quest");
+        if (!ok) {
+            throw new IllegalStateException("el torneo de la Quest no ha pasado");
+        }
     }
 
     private static boolean check(final boolean good, final String what) {

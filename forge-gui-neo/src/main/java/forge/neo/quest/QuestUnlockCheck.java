@@ -36,6 +36,9 @@ public final class QuestUnlockCheck {
         System.out.println();
         System.out.println(ok ? "  OK - desbloquear expansiones en la Quest"
                 : "  FALLO - revisa el desbloqueo de expansiones");
+        if (!ok) {
+            throw new IllegalStateException("el desbloqueo de expansiones no ha pasado");
+        }
     }
 
     private static boolean check(final boolean good, final String what) {

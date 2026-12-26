@@ -3,6 +3,7 @@ package forge.neo.match;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import forge.game.Game;
@@ -32,7 +33,10 @@ import forge.player.PlayerControllerHuman;
  *   <li><b>C</b>: Atsushi y los Bears sin ella: su disparo de muerte solo.</li>
  * </ul>
  *
- * <p>Se ejecuta con {@code run.cmd persistcheck} y cuenta lo que ve.
+ * <p>Se ejecuta con {@code run.cmd persistcheck}, cuenta lo que ve y acaba con
+ * error si no es lo que mandan las reglas (26-12-2026): en A y B la sacrificada
+ * vuelve con su contador -1/-1; en C se queda en el cementerio; y si era Atsushi,
+ * su "cuando muera" salta en las dos (exilia dos cartas o crea tres Tesoros).
  */
 public final class PersistCheck {
 
@@ -50,16 +54,26 @@ public final class PersistCheck {
     private static final int SECONDS = 40;
 
     public static void run() {
-        play("A: dos Kitchen Finks (persistencia de serie)", FINKS + ";" + FINKS, null);
-        play("B: Atsushi y Grizzly Bears, con la persistencia de Cauldron of Souls",
-                ATSUSHI + ";" + BEARS + ";" + CAULDRON, CAULDRON_PUMP);
-        play("C: Atsushi y Grizzly Bears, sin Cauldron", ATSUSHI + ";" + BEARS, null);
+        boolean ok = play("A: dos Kitchen Finks (persistencia de serie)", FINKS + ";" + FINKS, null, true);
+        ok &= play("B: Atsushi y Grizzly Bears, con la persistencia de Cauldron of Souls",
+                ATSUSHI + ";" + BEARS + ";" + CAULDRON, CAULDRON_PUMP, true);
+        ok &= play("C: Atsushi y Grizzly Bears, sin Cauldron", ATSUSHI + ";" + BEARS, null, false);
+
+        System.out.println();
+        System.out.println(ok ? "  OK - la persistencia y el disparo de muerte van segun las reglas"
+                : "  FALLO - alguna mesa no ha acabado como mandan las reglas");
+        if (!ok) {
+            throw new IllegalStateException("la persistencia no va segun las reglas en alguna mesa");
+        }
     }
 
-    private static void play(final String title, final String humanField, final String precast) {
+    /** @return si la mesa ha acabado como mandan las reglas; {@code returns}: si la sacrificada vuelve */
+    private static boolean play(final String title, final String humanField, final String precast,
+            final boolean returns) {
         System.out.println();
         System.out.println("  Mesa " + title);
         final AtomicReference<String> report = new AtomicReference<>();
+        final AtomicBoolean asRuled = new AtomicBoolean();
         final List<String> lines = new ArrayList<>(Arrays.asList(
                 "turn=4", "activeplayer=ai", "activephase=MAIN1",
                 "humanlife=20", "ailife=20",
@@ -95,19 +109,35 @@ public final class PersistCheck {
                                 }
                                 final StringBuilder sb = new StringBuilder();
                                 sb.append("  En tu mesa:");
+                                int creatures = 0;
+                                Card died = null;
                                 for (final Card c : me.getCardsIn(ZoneType.Battlefield)) {
                                     if (c.isCreature()) {
+                                        creatures++;
+                                        if (c.getCounters(CounterEnumType.M1M1) > 0) {
+                                            died = c;
+                                        }
                                         sb.append(" [").append(c.getName()).append(" -1/-1:")
                                                 .append(c.getCounters(CounterEnumType.M1M1)).append("]");
                                     }
                                 }
                                 sb.append("\n  En tu cementerio:");
+                                final int buried = me.getCardsIn(ZoneType.Graveyard).size();
+                                final boolean back = died != null;
                                 for (final Card c : me.getCardsIn(ZoneType.Graveyard)) {
                                     sb.append(" [").append(c.getName()).append("]");
+                                    died = c;
                                 }
-                                sb.append("\n  En tu exilio: ").append(me.getCardsIn(ZoneType.Exile).size())
-                                        .append(" | fichas tuyas: ").append(me.getCardsIn(ZoneType.Battlefield).stream()
-                                                .filter(Card::isToken).count());
+                                final int exiled = me.getCardsIn(ZoneType.Exile).size();
+                                final long tokens = me.getCardsIn(ZoneType.Battlefield).stream()
+                                        .filter(Card::isToken).count();
+                                sb.append("\n  En tu exilio: ").append(exiled)
+                                        .append(" | fichas tuyas: ").append(tokens);
+                                final boolean triggered = died != null
+                                        && (!died.getName().startsWith("Atsushi") || exiled > 0 || tokens > 0);
+                                asRuled.set(triggered && (returns
+                                        ? back && creatures == 2 && buried == 0
+                                        : !back && creatures == 1 && buried == 1));
                                 sb.append("\n  Registro:");
                                 for (final GameLogEntry e : game.getGameLog().getLogEntries(null)) {
                                     final String m = e.message();
@@ -128,5 +158,6 @@ public final class PersistCheck {
                     t.start();
                 });
         System.out.println(report.get() == null ? "  (Zodiark no llego a la mesa)" : report.get());
+        return asRuled.get();
     }
 }

@@ -38,7 +38,17 @@ public final class SeasonCheck {
     /** Dejar la temporada a medias, para las capturas (solo con -Dneo.dataDir). */
     private static final boolean KEEP = Boolean.getBoolean("neo.seasoncheck.keep");
 
+    /** Aparte de {@link #runAll} porque alli hay varias salidas, una dentro del {@code finally}. */
     public static void run() {
+        passed = 0;
+        failed = 0;
+        runAll();
+        if (failed > 0) {
+            throw new IllegalStateException(failed + " comprobacion(es) de la temporada han fallado");
+        }
+    }
+
+    private static void runAll() {
         final long t0 = System.currentTimeMillis();
         final String madeBefore = NeoSettings.get("seasons.made", null);
         final String indexBefore = NeoSettings.get("seasons", null);

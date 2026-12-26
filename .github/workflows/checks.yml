@@ -1,0 +1,106 @@
+name: Comprobaciones
+
+# Compila NeoForge y pasa los comprobadores que van sin ventana, en cada pull
+# request y en cada subida a main. Se pasan TODOS aunque falle uno, y al final
+# el trabajo sale rojo si ha fallado alguno. Los registros de un rojo quedan
+# como artefacto.
+#
+# Fuera a proposito: netcheck (necesita internet), autopaycheck (depende de los
+# tiempos), lobbycheck (juega una partida entera entre dos procesos) y los que
+# juegan partidas largas.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CHECKS: >-
+    portablecheck backupcheck updatecheck imagecheck shortcutcheck damagecheck
+    questprefscheck banlistcheck combatcheck langcheck commandercheck
+    librarycheck manacheck cantplaycheck packcheck deckcheck tournamentcheck
+
+jobs:
+  checks:
+    name: Compilar y comprobar
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+
+      # Un solo sitio donde escribir el commit de Forge: macos.yml.
+      - name: Que commit de Forge toca
+        id: forge
+        run: |
+          ref=$(sed -n 's/^ *FORGE_REF: *//p' .github/workflows/macos.yml | head -n 1)
+          [[ "$ref" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no se lee FORGE_REF de macos.yml: '$ref'"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Card-Forge/forge
+          ref: ${{ steps.forge.outputs.ref }}
+          path: _forge
+
+      # Igual que linux/empaquetar.sh, pasos 2 y 3, sin fabricar el paquete.
+      - name: Nuestro modulo dentro de Forge
+        run: |
+          cp -R forge-gui-neo _forge/forge-gui-neo
+          perl -0pi -e 's#(\s*)<module>forge-gui-desktop</module>#$1<module>forge-gui-desktop</module>$1<module>forge-gui-neo</module>#' _forge/pom.xml
+          grep -q '<module>forge-gui-neo</module>' _forge/pom.xml
+
+      - name: Compilar
+        working-directory: _forge
+        env:
+          MAVEN_OPTS: "-Dfile.encoding=UTF-8 -Xmx2g"
+        run: >-
+          mvn -B -ntp package -DskipTests -DskipLaunch4j=true
+          -Dcheckstyle.skip=true -Dassembly.skipAssembly=true
+          -pl forge-gui-neo -am
+
+      - name: Pantalla virtual y GTK
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q xvfb libgtk-3-0t64 || sudo apt-get install -y -q xvfb libgtk-3-0
+
+      # En espanyol, como linux/probar.sh: varios miran textos traducidos. Cada
+      # uno con su carpeta de datos vacia, que es la de quien estrena el juego.
+      - name: Pasar los comprobadores
+        working-directory: _forge/forge-gui-neo
+        run: |
+          mkdir -p "$RUNNER_TEMP/registros"
+          abrir=()
+          for p in java.util java.lang java.lang.reflect java.text java.util.concurrent java.math java.net; do
+            abrir+=("--add-opens=java.base/$p=ALL-UNNAMED")
+          done
+          fallos=0
+          for c in $CHECKS; do
+            log="$RUNNER_TEMP/registros/$c.log"
+            if timeout 900 xvfb-run -a java -Dfile.encoding=UTF-8 -Xmx2500m "${abrir[@]}" \
+                -Duser.language=es -Duser.country=ES -Dneo.dataDir="$RUNNER_TEMP/datos/$c" \
+                -cp "target/classes:target/lib/*" forge.neo.NeoMain "$c" > "$log" 2>&1; then
+              echo "bien  $c"
+            else
+              echo "::error::$c no ha pasado (codigo $?)"
+              tail -n 40 "$log"
+              fallos=$((fallos + 1))
+            fi
+          done
+          [ "$fallos" -eq 0 ]
+
+      - name: Guardar los registros
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: registros-comprobaciones
+          path: ${{ runner.temp }}/registros/*.log
+          retention-days: 14

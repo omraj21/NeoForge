@@ -132,6 +132,12 @@ public final class LobbyCheck {
     }
 
     public static void run() {
+        if (!runAll()) {
+            throw new IllegalStateException("la partida en red no ha pasado");
+        }
+    }
+
+    private static boolean runAll() {
         final long t0 = System.currentTimeMillis();
         boolean ok = true;
 
@@ -151,6 +157,13 @@ public final class LobbyCheck {
         FModel.getPreferences().setPref(forge.localinstance.properties.ForgePreferences.FPref.YIELD_AUTO_PASS_NO_ACTIONS, false);
         FModel.getNetPreferences().setPref(
                 ForgeNetPreferences.FNetPref.NET_PORT, String.valueOf(PORT));
+        // Jugando nadie entra sin nombre (NeoOnline.ensureName), y en unos datos
+        // limpios no hay ninguno.
+        final forge.localinstance.properties.ForgePreferences.FPref nameKey =
+                forge.localinstance.properties.ForgePreferences.FPref.PLAYER_NAME;
+        if (FModel.getPreferences().getPref(nameKey).isBlank()) {
+            FModel.getPreferences().setPref(nameKey, "Human");
+        }
 
         Process guestProc = null;
         try {
@@ -180,7 +193,7 @@ public final class LobbyCheck {
                 if (decks.size() < 2) {
                     System.out.printf(Locale.ROOT,
                             "  FALLO: hacen falta al menos 2 mazos de %s%n", format);
-                    return;
+                    return false;
                 }
                 final boolean generatedOne = stored < 2;
                 hostDeck = decks.get(generatedOne ? 1 : 0);
@@ -269,21 +282,23 @@ public final class LobbyCheck {
             // habian cambiado su nombre de perfil y la mesa ponia "Ana" en las
             // dos barras. El motor sabe desempatar (llama "2o Ana" al
             // segundo); lo que hay que comprobar es que se lo pedimos.
-            final String sharedName = forge.neo.look.NeoLook.playerName();
+            // Se copia de su asiento y no de Personalizacion: ahi puede no haber
+            // nombre, y el invitado salia como "?" (26-12-2026).
+            final String sharedName = lobby.getSlot(0).getName();
             System.out.printf(Locale.ROOT,
                     "  Los dos jugadores se llaman \"%s\" (a proposito)%n", sharedName);
             guestProc = spawnGuest(format,
                     guestDeck == null ? "" : guestDeck.getName(), sharedName, guestResult);
             ok &= check("el proceso del invitado ha arrancado", guestProc != null);
             if (guestProc == null) {
-                return;
+                return false;
             }
 
             final boolean sat = waitUntil(() -> seatOf(lobby, LobbySlotType.REMOTE) >= 0, 180_000);
             System.out.printf(Locale.ROOT, "  Lobby: %s%n", NeoLobby.describe(lobby));
             ok &= check("el invitado se ha sentado", sat);
             if (!sat) {
-                return;
+                return false;
             }
 
             final int guestSeat = seatOf(lobby, LobbySlotType.REMOTE);
@@ -520,7 +535,7 @@ public final class LobbyCheck {
             ok &= check("el lobby deja empezar", start != null);
             if (start == null) {
                 System.out.println("  (startGame ha devuelto null: mira el aviso de arriba)");
-                return;
+                return false;
             }
             start.run();
 
@@ -708,6 +723,7 @@ public final class LobbyCheck {
         System.out.printf(Locale.ROOT, "%n  %s  (%ds)%n",
                 ok ? "TODO BIEN" : "HAY FALLOS",
                 (System.currentTimeMillis() - t0) / 1000);
+        return ok;
     }
 
     // ------------------------------------------------------------------

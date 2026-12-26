@@ -63,6 +63,9 @@ public final class QuestDraftCheck {
         System.out.println(ok
                 ? "  OK - torneo de draft: entrar, draftear, jugar, premios y devolver la entrada"
                 : "  FALLO - revisa el torneo de draft de la Quest");
+        if (!ok) {
+            throw new IllegalStateException("el torneo de draft de la Quest no ha pasado");
+        }
     }
 
     private static boolean check(final boolean good, final String what) {

@@ -3,9 +3,11 @@ package forge.neo.tournament;
 import java.util.Locale;
 
 import forge.deck.Deck;
+import forge.model.FModel;
 import forge.neo.match.NeoFormat;
 import forge.neo.match.NeoGame;
 import forge.neo.match.NeoMatchUI;
+import forge.neo.quest.NeoCommanderDuels;
 import forge.player.GamePlayerUtil;
 
 /**
@@ -29,18 +31,45 @@ public final class TournamentCheck {
     private TournamentCheck() {
     }
 
+    private static int failed;
+
     public static void run() {
+        failed = 0;
+        runAll();
+        if (failed > 0) {
+            throw new IllegalStateException(failed + " comprobacion(es) del torneo han fallado");
+        }
+    }
+
+    /** El veredicto de un apartado. El que falla se apunta: {@link #run} sale con error. */
+    private static void verdict(final boolean ok, final String good, final String bad) {
+        if (ok) {
+            System.out.println(good);
+        } else {
+            fail(bad);
+        }
+    }
+
+    private static void fail(final String line) {
+        failed++;
+        System.out.println(line);
+    }
+
+    private static void runAll() {
         final long t0 = System.currentTimeMillis();
 
-        final Deck mine = NeoGame.firstCommanderDeck();
+        // Con un perfil limpio no hay mazos guardados, y sin este no se probaba nada.
+        final Deck saved = NeoGame.firstCommanderDeck();
+        final Deck mine = saved != null ? saved : NeoCommanderDuels.starter(
+                FModel.getMagicDb().getCommonCards().getCard("Krenko, Mob Boss"));
         if (mine == null) {
-            System.out.println("  FALLO: no hay ningun mazo de Commander con el que probar.");
+            fail("  FALLO: no hay ningun mazo de Commander con el que probar.");
             return;
         }
 
         final NeoTournament tournament = NeoTournament.start(mine, 4, NeoFormat.COMMANDER);
         if (tournament == null) {
-            System.out.println("  FALLO: el motor no ha podido generar el cuadro.");
+            fail("  FALLO: el motor no ha podido generar el cuadro.");
             return;
         }
         final String name = tournament.getName();
@@ -51,9 +80,9 @@ public final class TournamentCheck {
         final NeoTournament reloaded = NeoTournament.current();
         final boolean persistOk = reloaded != null && name.equals(reloaded.getName())
                 && reloaded.getSize() == size && reloaded.getDeck() != null;
-        System.out.println(persistOk
-                ? "  OK - el cuadro se guarda y NeoTournament.current() lo recupera igual"
-                : "  FALLO - la persistencia no cuadra al recargar");
+        verdict(persistOk,
+                "  OK - el cuadro se guarda y NeoTournament.current() lo recupera igual",
+                "  FALLO - la persistencia no cuadra al recargar");
 
         int rounds = 0;
         while (!tournament.isOver() && rounds < tournament.totalRounds() + 1) {
@@ -90,40 +119,40 @@ public final class TournamentCheck {
         }
 
         final boolean finished = tournament.isOver();
-        System.out.println(finished
-                ? "  OK - el cuadro se cierra de verdad (" + tournament.getStatus() + ")"
-                : "  FALLO - el torneo se ha quedado a medias");
+        verdict(finished,
+                "  OK - el cuadro se cierra de verdad (" + tournament.getStatus() + ")",
+                "  FALLO - el torneo se ha quedado a medias");
 
         final boolean stillThere = finished && NeoTournament.current() != null
                 && name.equals(NeoTournament.current().getName());
-        System.out.println(stillThere
-                ? "  OK - un torneo terminado NO se borra solo: se puede seguir mirando el cuadro"
-                : "  FALLO - el cuadro ha desaparecido nada mas terminar");
+        verdict(stillThere,
+                "  OK - un torneo terminado NO se borra solo: se puede seguir mirando el cuadro",
+                "  FALLO - el cuadro ha desaparecido nada mas terminar");
 
         tournament.abandon();
         final boolean cleaned = NeoTournament.current() == null;
-        System.out.println(cleaned
-                ? "  OK - abandonar limpia el cuadro y 'torneo actual'"
-                : "  FALLO - abandonar no ha limpiado el estado");
+        verdict(cleaned,
+                "  OK - abandonar limpia el cuadro y 'torneo actual'",
+                "  FALLO - abandonar no ha limpiado el estado");
 
         System.out.println();
         System.out.println("  -- Estandar --");
         final Deck standardMine = forge.deck.DeckgenUtil.buildCardGenDeck(
                 forge.model.FModel.getFormats().getStandard(), true);
         if (standardMine == null) {
-            System.out.println("  FALLO: no se ha podido generar un mazo de Estandar para probar.");
+            fail("  FALLO: no se ha podido generar un mazo de Estandar para probar.");
         } else {
             final NeoTournament est = NeoTournament.start(standardMine, 4, NeoFormat.ESTANDAR);
             if (est == null) {
-                System.out.println("  FALLO: el cuadro de Estandar no se ha podido montar.");
+                fail("  FALLO: el cuadro de Estandar no se ha podido montar.");
             } else {
                 for (final int[] pair : est.pendingMatches()) {
                     est.recordRandom(pair[0], pair[1]);
                 }
                 final boolean estOk = est.currentRoundIndex() > 0 || est.isOver();
-                System.out.println(estOk
-                        ? "  OK - Estandar genera rivales y las ajenas se resuelven al azar sin jugar a mano"
-                        : "  FALLO - el cuadro de Estandar no avanza");
+                verdict(estOk,
+                        "  OK - Estandar genera rivales y las ajenas se resuelven al azar sin jugar a mano",
+                        "  FALLO - el cuadro de Estandar no avanza");
                 est.abandon();
             }
         }
@@ -136,16 +165,16 @@ public final class TournamentCheck {
                 : pauperDecks.get(0);
         final NeoTournament pau = NeoTournament.start(pauperMine, 4, NeoFormat.PAUPER);
         if (pau == null) {
-            System.out.println("  FALLO: el cuadro de Pauper no se ha podido montar.");
+            fail("  FALLO: el cuadro de Pauper no se ha podido montar.");
         } else {
             boolean allLegal = true;
             for (int i = 1; i < 4; i++) {
                 final Deck d = pau.deckOf(i);
                 allLegal &= d != null && NeoFormat.PAUPER.poolFormat().isDeckLegal(d);
             }
-            System.out.println(allLegal
-                    ? "  OK - Pauper: los tres rivales llevan mazos legales de Pauper"
-                    : "  FALLO - Pauper: algun rival no es legal en Pauper");
+            verdict(allLegal,
+                    "  OK - Pauper: los tres rivales llevan mazos legales de Pauper",
+                    "  FALLO - Pauper: algun rival no es legal en Pauper");
             pau.abandon();
         }
 
@@ -170,7 +199,7 @@ public final class TournamentCheck {
         }
         final java.util.List<Deck> pool = TournamentRivals.playable(stock, NeoFormat.COMMANDER);
         if (pool.size() < 2) {
-            System.out.println("  FALLO: no hay dos preconstruidos de Commander jugables para probar.");
+            fail("  FALLO: no hay dos preconstruidos de Commander jugables para probar.");
             return;
         }
         final java.util.List<Deck> two = new java.util.ArrayList<>(pool.subList(0, 2));
@@ -178,7 +207,7 @@ public final class TournamentCheck {
         withMine.add(mine);
         final NeoTournament t = NeoTournament.start(mine, 4, NeoFormat.COMMANDER, withMine);
         if (t == null) {
-            System.out.println("  FALLO: el cuadro con rivales de una lista no se ha podido montar.");
+            fail("  FALLO: el cuadro con rivales de una lista no se ha podido montar.");
             return;
         }
         final java.util.Set<String> names = new java.util.HashSet<>();
@@ -201,26 +230,26 @@ public final class TournamentCheck {
                 fromList = false;
             }
         }
-        System.out.println(fromList && seen.containsAll(names) && mineCount <= 1
-                ? "  OK - los rivales salen de la lista (los dos mazos, y el tuyo como mucho al final)"
-                : "  FALLO - rivales fuera de la lista o tu mazo antes de tiempo: " + seen);
+        verdict(fromList && seen.containsAll(names) && mineCount <= 1,
+                "  OK - los rivales salen de la lista (los dos mazos, y el tuyo como mucho al final)",
+                "  FALLO - rivales fuera de la lista o tu mazo antes de tiempo: " + seen);
         final NeoTournament reloaded = NeoTournament.current();
         boolean sameAfterReload = reloaded != null;
         for (int i = 1; sameAfterReload && i < 4; i++) {
             sameAfterReload = reloaded.deckOf(i) != null
                     && reloaded.deckOf(i).getName().equals(t.deckOf(i).getName());
         }
-        System.out.println(sameAfterReload
-                ? "  OK - al recargar, cada rival conserva el mazo de la lista"
-                : "  FALLO - al recargar los rivales han cambiado de mazo");
+        verdict(sameAfterReload,
+                "  OK - al recargar, cada rival conserva el mazo de la lista",
+                "  FALLO - al recargar los rivales han cambiado de mazo");
         t.abandon();
 
         final Deck broken = new Deck("Sin comandante");
         final NeoTournament none = NeoTournament.start(mine, 4, NeoFormat.COMMANDER,
                 java.util.List.of(broken));
-        System.out.println(none == null
-                ? "  OK - una lista sin ningun mazo jugable no monta el cuadro"
-                : "  FALLO - una lista sin mazos jugables ha montado un cuadro");
+        verdict(none == null,
+                "  OK - una lista sin ningun mazo jugable no monta el cuadro",
+                "  FALLO - una lista sin mazos jugables ha montado un cuadro");
         if (none != null) {
             none.abandon();
         }

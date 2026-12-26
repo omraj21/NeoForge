@@ -24,11 +24,35 @@ public final class DraftCheck {
     private DraftCheck() {
     }
 
+    private static int failed;
+
     public static void run() {
+        failed = 0;
+        runAll();
+        if (failed > 0) {
+            throw new IllegalStateException(failed + " comprobacion(es) del draft han fallado");
+        }
+    }
+
+    /** El veredicto de un apartado. El que falla se apunta: {@link #run} sale con error. */
+    private static void verdict(final boolean ok, final String good, final String bad) {
+        if (ok) {
+            System.out.println(good);
+        } else {
+            fail(bad);
+        }
+    }
+
+    private static void fail(final String line) {
+        failed++;
+        System.out.println(line);
+    }
+
+    private static void runAll() {
         final long t0 = System.currentTimeMillis();
         final NeoDraft draft = NeoDraft.start(LimitedPoolType.Full);
         if (draft == null) {
-            System.out.println("  FALLO: el motor no ha podido generar los sobres.");
+            fail("  FALLO: el motor no ha podido generar los sobres.");
             return;
         }
 
@@ -105,9 +129,9 @@ public final class DraftCheck {
                 ordered ? "si, en todos" : "NO");
         final boolean ok = picks >= 40 && pool == picks && emptyAtSave == planned.size() && main >= 40
                 && group.getAiDecks().size() == 7 && ordered;
-        System.out.println(ok
-                ? "  OK - el draft se completa y deja ocho mazos"
-                : "  FALLO - revisa el ciclo de picks");
+        verdict(ok,
+                "  OK - el draft se completa y deja ocho mazos",
+                "  FALLO - revisa el ciclo de picks");
 
         checkSetDraft("DOM", 7);
         // Y una de las dos expansiones que piden mesa de CUATRO: ahi el evento
@@ -150,13 +174,13 @@ public final class DraftCheck {
         final List<forge.gamemodes.limited.CustomLimited> cubes = NeoDraft.cubes();
         System.out.printf(Locale.ROOT, "%n  Cubos encontrados: %d%n", cubes.size());
         if (cubes.isEmpty()) {
-            System.out.println("  FALLO: no se ha leido ni un cubo de res/cube");
+            fail("  FALLO: no se ha leido ni un cubo de res/cube");
             return;
         }
         final String name = cubes.get(0).getName();
         final NeoDraft cubeDraft = NeoDraft.startCube(name);
         if (cubeDraft == null) {
-            System.out.println("  FALLO: no se ha podido empezar el draft de \"" + name + "\"");
+            fail("  FALLO: no se ha podido empezar el draft de \"" + name + "\"");
             return;
         }
 
@@ -176,9 +200,9 @@ public final class DraftCheck {
                 "  Cubo \"%s\": %d picks | pool %d cartas | rivales %d mazos%n",
                 name, picks, cubePool, cubeGroup.getAiDecks().size());
         final boolean cubeOk = picks >= 40 && cubePool >= 40 && cubeGroup.getAiDecks().size() == 7;
-        System.out.println(cubeOk
-                ? "  OK - el draft de cubo se completa y deja ocho mazos"
-                : "  FALLO - revisa el ciclo de picks del cubo");
+        verdict(cubeOk,
+                "  OK - el draft de cubo se completa y deja ocho mazos",
+                "  FALLO - revisa el ciclo de picks del cubo");
         borrar("neo-draftcheck-cubo");
 
         // El elegidor de usar-y-tirar de startCube tiene que haberse quitado
@@ -188,9 +212,9 @@ public final class DraftCheck {
         final forge.card.CardEdition dom = forge.model.FModel.getMagicDb().getEditions().get("DOM");
         if (dom != null) {
             final NeoDraft afterCube = NeoDraft.start(dom);
-            System.out.println(afterCube != null
-                    ? "  OK - un draft normal despues del cubo sigue funcionando"
-                    : "  FALLO - el elegidor de usar-y-tirar se quedo puesto");
+            verdict(afterCube != null,
+                    "  OK - un draft normal despues del cubo sigue funcionando",
+                    "  FALLO - el elegidor de usar-y-tirar se quedo puesto");
         }
     }
 
@@ -207,7 +231,7 @@ public final class DraftCheck {
         try {
             dir = java.nio.file.Files.createTempDirectory("neo-cubos").toFile();
         } catch (final java.io.IOException e) {
-            System.out.println("  FALLO - no se ha podido crear la carpeta de prueba: " + e);
+            fail("  FALLO - no se ha podido crear la carpeta de prueba: " + e);
             return;
         }
         System.setProperty("neo.cubes.dir", dir.getPath());
@@ -216,8 +240,9 @@ public final class DraftCheck {
                     && "abc-123".equals(CubeCobra.parseId("cubecobra.com/cube/list/abc-123/"))
                     && "vintage".equals(CubeCobra.parseId("  vintage "))
                     && CubeCobra.parseId("no vale!") == null && CubeCobra.parseId("") == null;
-            System.out.println(ids ? "  OK - el ID sale del enlace o del ID solo, y lo raro no vale"
-                    : "  FALLO - CubeCobra.parseId no saca bien el ID");
+            verdict(ids,
+                    "  OK - el ID sale del enlace o del ID solo, y lo raro no vale",
+                    "  FALLO - CubeCobra.parseId no saca bien el ID");
 
             final List<forge.gamemodes.limited.CustomLimited> forgeCubes = NeoDraft.cubes();
             final StringBuilder dck = new StringBuilder("[metadata]\nName=Cubo de prueba NeoForge\n[Main]\n");
@@ -231,14 +256,14 @@ public final class DraftCheck {
             String name = null;
             try {
                 CubeCobra.save("zz-prueba", "<html>no es un cubo</html>".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                System.out.println("  FALLO - una pagina que no es un cubo se ha guardado");
+                fail("  FALLO - una pagina que no es un cubo se ha guardado");
             } catch (final CubeCobra.ImportException e) {
                 System.out.println("  OK - una pagina que no es un cubo no se guarda (" + e.reason + ")");
             }
             try {
                 name = CubeCobra.save("zz-prueba", dck.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             } catch (final CubeCobra.ImportException e) {
-                System.out.println("  FALLO - el cubo de prueba no se ha guardado: " + e);
+                fail("  FALLO - el cubo de prueba no se ha guardado: " + e);
                 return;
             }
             forge.gamemodes.limited.CustomLimited mine = null;
@@ -247,9 +272,9 @@ public final class DraftCheck {
                     mine = c;
                 }
             }
-            System.out.println(mine != null && CubeCobra.isImported(mine) && mine.getCardPool().countAll() == 360
-                    ? "  OK - el importado sale en la lista de cubos (" + name + ", 360 cartas)"
-                    : "  FALLO - el importado no sale en la lista: " + name);
+            verdict(mine != null && CubeCobra.isImported(mine) && mine.getCardPool().countAll() == 360,
+                    "  OK - el importado sale en la lista de cubos (" + name + ", 360 cartas)",
+                    "  FALLO - el importado no sale en la lista: " + name);
             if (mine == null) {
                 return;
             }
@@ -268,29 +293,29 @@ public final class DraftCheck {
             }
             if (draft != null) {
                 final DeckGroup g = draft.save("neo-draftcheck-cubecobra");
-                System.out.println(picks >= 40 && g.getAiDecks().size() == 7
-                        ? "  OK - el cubo importado se draftea entero (" + picks + " picks)"
-                        : "  FALLO - draft del importado: " + picks + " picks, " + g.getAiDecks().size() + " rivales");
+                verdict(picks >= 40 && g.getAiDecks().size() == 7,
+                        "  OK - el cubo importado se draftea entero (" + picks + " picks)",
+                        "  FALLO - draft del importado: " + picks + " picks, " + g.getAiDecks().size() + " rivales");
                 borrar("neo-draftcheck-cubecobra");
             } else {
-                System.out.println("  FALLO - no se ha podido empezar el draft del importado");
+                fail("  FALLO - no se ha podido empezar el draft del importado");
             }
 
             final DeckGroup sealed = NeoSealed.createCube("neo-draftcheck-cubo-sellado", cube, 6);
             final int pool = sealed == null ? 0 : sealed.getHumanDeck().get(DeckSection.Sideboard).countAll();
             final boolean single = sealed != null && sealed.getHumanDeck().get(DeckSection.Sideboard).toFlatList().stream()
                     .map(PaperCard::getName).distinct().count() == pool;
-            System.out.println(sealed != null && pool == 90 && single && sealed.getAiDecks().size() == 7
-                    ? "  OK - sellado de cubo: 6 sobres, 90 cartas sin repetir y 7 rivales"
-                    : "  FALLO - sellado de cubo: pool " + pool + ", sin repetir " + single
+            verdict(sealed != null && pool == 90 && single && sealed.getAiDecks().size() == 7,
+                    "  OK - sellado de cubo: 6 sobres, 90 cartas sin repetir y 7 rivales",
+                    "  FALLO - sellado de cubo: pool " + pool + ", sin repetir " + single
                             + ", rivales " + (sealed == null ? 0 : sealed.getAiDecks().size()));
             if (sealed != null) {
                 DraftRun.Kind.SEALED.storage().delete("neo-draftcheck-cubo-sellado");
             }
 
-            System.out.println(CubeCobra.delete(cube) && NeoDraft.cubes().stream().noneMatch(c -> c.getName().equals(cube.getName()))
-                    ? "  OK - quitarlo lo quita de la lista"
-                    : "  FALLO - el cubo quitado sigue en la lista");
+            verdict(CubeCobra.delete(cube) && NeoDraft.cubes().stream().noneMatch(c -> c.getName().equals(cube.getName())),
+                    "  OK - quitarlo lo quita de la lista",
+                    "  FALLO - el cubo quitado sigue en la lista");
         } finally {
             if (before == null) {
                 System.clearProperty("neo.cubes.dir");
@@ -348,9 +373,9 @@ public final class DraftCheck {
         System.out.printf(Locale.ROOT,
                 "  Rating: Plains -> %d (tierra basica) | %s -> %d (repetido: %d)%n",
                 landClamped, sampleName, sample, sampleAgain);
-        System.out.println(ok
-                ? "  OK - el rating de CardRanker es determinista y cabe en la pastilla"
-                : "  FALLO - revisa DraftScreen.refresh/refreshRanking");
+        verdict(ok,
+                "  OK - el rating de CardRanker es determinista y cabe en la pastilla",
+                "  FALLO - revisa DraftScreen.refresh/refreshRanking");
     }
 
     /**
@@ -376,7 +401,7 @@ public final class DraftCheck {
 
         final NeoDraft draft = NeoDraft.start(set);
         if (draft == null) {
-            System.out.println("  FALLO: no se ha podido montar un draft de " + code);
+            fail("  FALLO: no se ha podido montar un draft de " + code);
             return;
         }
 
@@ -459,9 +484,9 @@ public final class DraftCheck {
                 draft.productName(), rounds, seen, foreign, rivals, expectedRivals,
                 group.getHumanDeck().getMain().countAll(),
                 firstForeign == null ? "" : " | p.ej. " + firstForeign);
-        System.out.println(ok
-                ? "  OK - los tres sobres son de la expansion elegida y el evento cuadra"
-                : "  FALLO - revisa el draft de una expansion");
+        verdict(ok,
+                "  OK - los tres sobres son de la expansion elegida y el evento cuadra",
+                "  FALLO - revisa el draft de una expansion");
         borrar(name);
     }
 
@@ -507,9 +532,9 @@ public final class DraftCheck {
         System.out.printf(Locale.ROOT,
                 "  Rivales: %d mazos, %d cartas (sin basicas) contrastadas con su pool%s%n",
                 checked, cards, culprit == null ? "" : " | sobra " + culprit);
-        System.out.println(ok
-                ? "  OK - cada rival juega con las cartas que drafteo, montadas por el motor"
-                : "  FALLO - hay cartas en los mazos rivales que no salieron del draft");
+        verdict(ok,
+                "  OK - cada rival juega con las cartas que drafteo, montadas por el motor",
+                "  FALLO - hay cartas en los mazos rivales que no salieron del draft");
     }
 
     /**
@@ -530,7 +555,7 @@ public final class DraftCheck {
     private static void checkSeats() {
         final NeoDraft draft = NeoDraft.start(LimitedPoolType.Full);
         if (draft == null) {
-            System.out.println("  FALLO - asientos: no se ha podido empezar el draft");
+            fail("  FALLO - asientos: no se ha podido empezar el draft");
             return;
         }
         final int rivals = draft.rivalPools().size();
@@ -646,9 +671,9 @@ public final class DraftCheck {
                         + " guardados=%s, sellado sin asientos=%s, se borran con el evento=%s, en la partida=%s%n",
                 seats.size(), seats.isEmpty() ? "-" : seats.get(0).name, seatsOk, orderOk, storedOk,
                 sealedQuiet, wiped, seatedOk);
-        System.out.println(ok
-                ? "  OK - cada rival tiene su asiento y es el mismo en los picks, el evento y el disco"
-                : "  FALLO - los asientos del draft no cuadran");
+        verdict(ok,
+                "  OK - cada rival tiene su asiento y es el mismo en los picks, el evento y el disco",
+                "  FALLO - los asientos del draft no cuadran");
     }
 
     /** Un mazo como texto comparable: nombre x copias, ordenado. */
@@ -693,7 +718,7 @@ public final class DraftCheck {
 
         final NeoDraft draft = NeoDraft.start(LimitedPoolType.Full);
         if (draft == null) {
-            System.out.println("  FALLO: no se ha podido montar el draft de prueba del editor.");
+            fail("  FALLO: no se ha podido montar el draft de prueba del editor.");
             return;
         }
         while (!draft.isDone()) {
@@ -822,9 +847,9 @@ public final class DraftCheck {
                 "  Editor: catalogo de %d (5 basicas) | +%d pantanos | -%d | mazo %d -> %d%n",
                 context.pool().size(), added, removed, before,
                 saved == null ? -1 : saved.getHumanDeck().getMain().countAll());
-        System.out.println(ok
-                ? "  OK - el mazo del draft se edita con tu pool y se guarda en el evento"
-                : "  FALLO - revisa DraftDeckContext");
+        verdict(ok,
+                "  OK - el mazo del draft se edita con tu pool y se guarda en el evento",
+                "  FALLO - revisa DraftDeckContext");
 
         borrar(name);
     }
@@ -849,7 +874,7 @@ public final class DraftCheck {
         borrar(name);
         final NeoDraft draft = NeoDraft.start(khm);
         if (draft == null) {
-            System.out.println("  FALLO: no se ha podido montar un draft de KHM");
+            fail("  FALLO: no se ha podido montar un draft de KHM");
             return;
         }
         while (!draft.isDone()) {
@@ -884,7 +909,7 @@ public final class DraftCheck {
             }
         }
         if (snow == null) {
-            System.out.println("  FALLO: el draft de KHM no ha dado ninguna basica nevada");
+            fail("  FALLO: el draft de KHM no ha dado ninguna basica nevada");
             borrar(name);
             return;
         }
@@ -923,9 +948,9 @@ public final class DraftCheck {
                 "  Nevadas de KHM: %d draftadas | %d en el catalogo como tuyas (%s) | meter %s | quitar %s%n",
                 drafted, ownedSnow, inCatalogue ? "se ven" : "NO SE VEN",
                 tookFromPool ? "sale del pool" : "NO sale del pool", backInPool ? "vuelve" : "NO vuelve");
-        System.out.println(ok
-                ? "  OK - las basicas nevadas que draftas son cartas tuyas"
-                : "  FALLO - las nevadas se tratan como basicas gratis (DeckEditor.isFreeBasic)");
+        verdict(ok,
+                "  OK - las basicas nevadas que draftas son cartas tuyas",
+                "  FALLO - las nevadas se tratan como basicas gratis (DeckEditor.isFreeBasic)");
         borrar(name);
     }
 
@@ -943,7 +968,7 @@ public final class DraftCheck {
         borrar(name);
         final NeoDraft draft = NeoDraft.start(LimitedPoolType.Full);
         if (draft == null) {
-            System.out.println("  FALLO: no se ha podido montar el draft de prueba del formato viejo.");
+            fail("  FALLO: no se ha podido montar el draft de prueba del formato viejo.");
             return;
         }
         while (!draft.isDone()) {
@@ -978,9 +1003,9 @@ public final class DraftCheck {
         System.out.printf(Locale.ROOT,
                 "  Formato viejo: pool %d -> %d al abrirlo -> %d la segunda vez | mazo %d%n",
                 poolSize, afterFirst, afterSecond, mainAfter);
-        System.out.println(ok
-                ? "  OK - un draft de antes se pasa al formato nuevo sin perder cartas"
-                : "  FALLO - revisa DraftRun.splitIfNeeded");
+        verdict(ok,
+                "  OK - un draft de antes se pasa al formato nuevo sin perder cartas",
+                "  FALLO - revisa DraftRun.splitIfNeeded");
         borrar(name);
     }
 
@@ -999,7 +1024,7 @@ public final class DraftCheck {
         borrar(name);
         final NeoDraft draft = NeoDraft.start(LimitedPoolType.Full);
         if (draft == null) {
-            System.out.println("  FALLO: no se ha podido montar el draft de las partidas.");
+            fail("  FALLO: no se ha podido montar el draft de las partidas.");
             return;
         }
         while (!draft.isDone()) {
@@ -1025,9 +1050,9 @@ public final class DraftCheck {
         System.out.printf(Locale.ROOT,
                 "  Partidas: 1v1 %s | 1 contra 3 %s | Bo3 %s%n",
                 describe(one), describe(three), describe(bo3));
-        System.out.println(ok
-                ? "  OK - el mazo del evento se juega: uno contra uno, contra varios y al mejor de tres"
-                : "  FALLO - revisa NeoAppDraft.playEventMatch / NeoGame con mazos de limitado");
+        verdict(ok,
+                "  OK - el mazo del evento se juega: uno contra uno, contra varios y al mejor de tres",
+                "  FALLO - revisa NeoAppDraft.playEventMatch / NeoGame con mazos de limitado");
         borrar(name);
     }
 
@@ -1047,7 +1072,7 @@ public final class DraftCheck {
                     forge.neo.match.NeoMatchUI.Mode.AUTO_PLAY, 240, false, null, null, true,
                     forge.neo.match.NeoFormat.DRAFT, rivals, games);
         } catch (final Exception e) {
-            System.out.println("  FALLO: la partida ha reventado: " + e);
+            fail("  FALLO: la partida ha reventado: " + e);
             e.printStackTrace();
             return null;
         }
@@ -1135,7 +1160,7 @@ public final class DraftCheck {
 
         final NeoDraft draft = NeoDraft.start(LimitedPoolType.Full);
         if (draft == null) {
-            System.out.println("  FALLO: no se ha podido montar el draft de prueba del evento.");
+            fail("  FALLO: no se ha podido montar el draft de prueba del evento.");
             return;
         }
         while (!draft.isDone()) {
@@ -1194,9 +1219,9 @@ public final class DraftCheck {
         ok &= run.isEliminated() && run.isOver() && !existe(name);
 
         System.out.println();
-        System.out.println(ok
-                ? "  OK - el evento cuenta bien y a la segunda derrota borra el draft"
-                : "  FALLO - las reglas del evento no se aplican");
+        verdict(ok,
+                "  OK - el evento cuenta bien y a la segunda derrota borra el draft",
+                "  FALLO - las reglas del evento no se aplican");
 
         // Por si el borrado fallo, que no quede rastro en la carpeta del usuario.
         borrar(name);
