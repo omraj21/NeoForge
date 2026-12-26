@@ -11,6 +11,7 @@ import forge.neo.ascent.AscentShop;
 import forge.neo.ascent.AscentSummary;
 import forge.neo.ascent.AscentUnlocks;
 import forge.item.PaperCard;
+import forge.neo.match.NeoGame;
 import forge.neo.match.NeoMatchUI;
 import forge.neo.match.TableBinder;
 import forge.neo.ui.AscentDeckScreen;
@@ -54,13 +55,6 @@ final class NeoAppAscent {
     NeoAppAscent(final NeoApp app) {
         this.app = app;
     }
-
-    /**
-     * Cuanto se espera a una partida de Ascenso: un dia. Con una hora, un
-     * Commander largo se cortaba y contaba como perdido (26-12-2026). De un
-     * motor colgado saca el vigilante de "Salir" ({@code NeoMatchUI}), no este tope.
-     */
-    private static final int TIMEOUT_SECS = 86_400;
 
     /**
      * Entrar al modo: a decidir con la run que haya, o a montar una.
@@ -713,7 +707,7 @@ final class NeoAppAscent {
             AscentBattle.Outcome outcome = null;
             try {
                 outcome = AscentBattle.fight(run, node, NeoMatchUI.Mode.HUMAN,
-                        TIMEOUT_SECS, binder);
+                        NeoGame.NO_LIMIT, binder);
             } catch (final RuntimeException e) {
                 System.err.println("[neo] el duelo de Ascenso ha fallado: " + e);
                 e.printStackTrace();

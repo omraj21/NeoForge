@@ -35,6 +35,16 @@ public final class NeoGame {
     private NeoGame() {
     }
 
+    /**
+     * Sin limite de tiempo, para la partida que juega o mira una persona: puede
+     * durar horas, y la que no acaba no cuenta. Tampoco vale un tope muy largo:
+     * donde la partida corre en el hilo que la lanza (Ascenso, el torneo) el
+     * tiempo empieza a contar al ACABAR, y quien dejara puesta la pantalla del
+     * final perderia la victoria (26-12-2026). De un motor colgado saca el
+     * vigilante de "Salir" ({@code NeoMatchUI}).
+     */
+    public static final int NO_LIMIT = Integer.MAX_VALUE;
+
     /** Resultado de una partida, para poder validar desde fuera. */
     public static final class Result {
         public final boolean completed;
@@ -130,7 +140,8 @@ public final class NeoGame {
      * @param deck        mazo a usar para todos los asientos
      * @param opponents   numero de oponentes IA
      * @param mode        OBSERVE (todo IA) o AUTO_PLAY (humano automatico)
-     * @param timeoutSecs tope de tiempo antes de dar la partida por colgada
+     * @param timeoutSecs tope de tiempo antes de dar la partida por colgada, o
+     *                    {@link #NO_LIMIT}
      * @param verbose     traza detallada de fases y eventos
      */
     public static Result play(final Deck deck, final int opponents, final NeoMatchUI.Mode mode,
@@ -588,7 +599,9 @@ public final class NeoGame {
         final int turns = gui.getGameView() == null ? 0 : gui.getGameView().getTurn();
         final String winner = gui.getGameView() == null ? null : gui.getGameView().getWinningPlayerName();
 
-        if (!completed) {
+        if (!completed && timeoutSecs == NO_LIMIT) {
+            System.out.printf(Locale.ROOT, "%n  LEFT: the game had not finished (turn %d).%n", turns);
+        } else if (!completed) {
             System.out.printf(Locale.ROOT,
                     "%n  TIMEOUT: the game did not finish in %ds (turn %d).%n",
                     timeoutSecs, turns);

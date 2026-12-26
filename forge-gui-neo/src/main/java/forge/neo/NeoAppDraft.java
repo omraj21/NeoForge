@@ -639,11 +639,8 @@ final class NeoAppDraft {
             NeoGame.Result r = null;
             boolean won = false;
             try {
-                // Un dia de tope: una partida (un Commander sobre todo) puede
-                // durar horas y no por eso esta perdida (26-12-2026). De un motor
-                // colgado saca el vigilante de "Salir" (NeoMatchUI), no este tope.
                 r = NeoGame.play(mine, rivals.size(), NeoMatchUI.Mode.HUMAN,
-                        86_400, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
+                        NeoGame.NO_LIMIT, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
                         autoMana, format, rivals, gamesPerMatch, seating);
                 // El ganador del PARTIDO: rendirse a mitad de un al mejor de
                 // tres no puede contar como victoria (revision del 13-10-2026).
@@ -665,7 +662,7 @@ final class NeoAppDraft {
                         app.showGameBroke(() -> showDraftRun(run));
                         return;
                     }
-                    // Sin acabar (el tope) tampoco es una derrota.
+                    // Sin acabar tampoco es una derrota.
                     if (counts && played.completed) {
                         run.record(result);
                     }

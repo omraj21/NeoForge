@@ -24,12 +24,6 @@ import java.util.function.Supplier;
  */
 public final class RogueNeoTable implements RogueTable {
 
-    /**
-     * Cuanto se espera a un duelo: un dia, como Ascenso. Un Commander puede durar
-     * horas, y de un motor colgado saca el vigilante de "Salir", no este tope.
-     */
-    private static final int TIMEOUT_SECS = 86_400;
-
     private final Supplier<TableBinder> open;
     private final Runnable close;
     private final NeoMatchUI.Mode mode;
@@ -53,8 +47,8 @@ public final class RogueNeoTable implements RogueTable {
         try {
             binder = open.get();
             NeoMatchUI.Mode playMode = binder == null ? NeoMatchUI.Mode.AUTO_PLAY : mode;
-            // Sin nadie delante (el comprobador) no se espera un dia a un motor muerto.
-            int timeout = playMode == NeoMatchUI.Mode.HUMAN ? TIMEOUT_SECS : 180;
+            // Sin nadie delante (el comprobador) no se espera para siempre a un motor muerto.
+            int timeout = playMode == NeoMatchUI.Mode.HUMAN ? NeoGame.NO_LIMIT : 180;
             result = NeoGame.play(seats.humanDeck(), 1, playMode, timeout, false, binder,
                 null, true, NeoFormat.COMMANDER, List.of(seats.planeboundDeck()), 1, new Seating(seats),
                 NeoMatchUI.Ending.ROGUE);
