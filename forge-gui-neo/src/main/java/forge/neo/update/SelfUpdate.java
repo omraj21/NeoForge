@@ -54,7 +54,8 @@ import com.google.gson.JsonParser;
  *   <li>Con el juego abierto y de fondo ({@link #prepare}): se comprueba
  *       ANTES de bajar nada que la carpeta se puede escribir y renombrar
  *       ({@link #preflight}; en {@code Archivos de programa} no) y que hay
- *       sitio; se baja el zip, se comprueba su <b>SHA-256</b> con el que publica
+ *       sitio; se baja el zip, solo de GitHub ({@link #onGitHub},
+ *       {@link #servedByGitHub}); se comprueba su <b>SHA-256</b> con el que publica
  *       GitHub, se descomprime en {@code <instalacion>\.neo-update\new} (mismo
  *       disco: renombrar es instantaneo) y se monta el cambiador
  *       ({@link #buildSwapper}).</li>
@@ -218,6 +219,39 @@ public final class SelfUpdate {
         return System.getProperty("neo.selfupdate.api", API);
     }
 
+    /** Probando a mano contra un servidor local ({@link #api}): no se mira de donde sale el zip. */
+    private static boolean byHand() {
+        return System.getProperty("neo.selfupdate.api") != null;
+    }
+
+    /**
+     * ¿Es una direccion de github.com, y cifrada? (26-12-2026) La huella viene en
+     * la misma respuesta que la direccion, asi que no protege de una direccion
+     * cambiada. No se comparan prefijos ({@code https://github.com.otro.sitio}
+     * empieza igual). Con usuario, con puerto o con cualquier otra rareza, no.
+     */
+    static boolean onGitHub(final String url) {
+        try {
+            final java.net.URI u = new java.net.URI(url);
+            return "https".equals(u.getScheme()) && "github.com".equalsIgnoreCase(u.getHost())
+                    && u.getHost().equals(u.getRawAuthority());
+        } catch (final java.net.URISyntaxException e) {
+            return false;
+        }
+    }
+
+    /**
+     * ¿Lo sirve GitHub? {@code end} es la direccion del final: github.com manda a
+     * otro servidor suyo, hoy {@code release-assets.githubusercontent.com}. Se mira
+     * solo el servidor: el resto lleva una firma larga, y un caracter raro ahi no
+     * puede dejar a nadie sin actualizaciones.
+     */
+    static boolean servedByGitHub(final URL end) {
+        final String host = end.getHost().toLowerCase(Locale.ROOT);
+        return "https".equals(end.getProtocol())
+                && (host.equals("github.com") || host.endsWith(".githubusercontent.com"));
+    }
+
     /** La ultima release de GitHub. Lanza {@link UpdateException}. */
     public static Release fetchRelease() throws UpdateException {
         try {
@@ -228,7 +262,7 @@ public final class SelfUpdate {
                 try (InputStream in = c.getInputStream()) {
                     final Release r = parseRelease(new String(in.readAllBytes(), StandardCharsets.UTF_8));
                     if (r == null) {
-                        throw new UpdateException(Problem.NOT_ON_GITHUB, "no zip with a sha256 digest");
+                        throw new UpdateException(Problem.NOT_ON_GITHUB, "no zip with a sha256 digest on github.com");
                     }
                     return r;
                 }
@@ -260,7 +294,8 @@ public final class SelfUpdate {
                 final String sha = digest.startsWith("sha256:") ? digest.substring(7).toLowerCase(Locale.ROOT) : "";
                 final long size = a.get("size").getAsLong();
                 final String url = a.get("browser_download_url").getAsString();
-                if (version == null || !sha.matches("[0-9a-f]{64}") || size <= 0 || !url.startsWith("http")) {
+                if (version == null || !sha.matches("[0-9a-f]{64}") || size <= 0
+                        || !(byHand() ? url.startsWith("http") : onGitHub(url))) {
                     return null;
                 }
                 return new Release(version, url, size, sha);
@@ -423,11 +458,18 @@ public final class SelfUpdate {
                 + "java-options=-Dfile.encoding=UTF-8\r\n", StandardCharsets.US_ASCII);
     }
 
-    private static void download(final Release r, final Path to, final Progress p, final AtomicBoolean cancel)
+    static void download(final Release r, final Path to, final Progress p, final AtomicBoolean cancel)
             throws IOException {
         final HttpURLConnection c = open(r.url());
         try {
             checkStatus(c);
+            // Ya seguidas las redirecciones, y antes de leer nada. Al registro, solo
+            // el servidor: el resto de la direccion lleva la firma.
+            final URL end = c.getURL();
+            if (!byHand() && !servedByGitHub(end)) {
+                throw new UpdateException(Problem.NOT_ON_GITHUB,
+                        "zip served by " + end.getProtocol() + "://" + end.getHost());
+            }
             try (InputStream in = new BufferedInputStream(c.getInputStream(), 1 << 16);
                  OutputStream out = Files.newOutputStream(to)) {
                 final long total = r.size();

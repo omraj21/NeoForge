@@ -2,6 +2,8 @@ package forge.neo.update;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -14,6 +16,8 @@ import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import com.sun.net.httpserver.HttpServer;
+
 /**
  * {@code run.cmd selfupdatecheck}: actualizar desde dentro ({@link SelfUpdate},
  * {@link Swapper}) sin tocar nada de verdad. Todo sobre instalaciones de
@@ -23,6 +27,8 @@ import java.util.zip.ZipOutputStream;
  *
  * <ul>
  *   <li>el JSON de GitHub y que cualquier rareza sea "no hay";</li>
+ *   <li>que el zip solo se baje de GitHub y cifrado, mirando tambien quien lo
+ *       sirve al final de las redirecciones;</li>
  *   <li>descomprimir: zip-slip, nombres CP437, {@code datos} dentro del zip;</li>
  *   <li>el cambio con {@code datos} y perfil <b>identicos byte a byte</b>;</li>
  *   <li>un fallo a medias que deja la instalacion <b>exactamente</b> como estaba;</li>
@@ -58,6 +64,7 @@ public final class SelfUpdateCheck {
         Files.createDirectories(tmp);
         try {
             json();
+            onlyFromGitHub(tmp);
             unzip(tmp);
             swap(tmp);
             rollBack(tmp);
@@ -100,6 +107,114 @@ public final class SelfUpdateCheck {
         check(SelfUpdate.parseRelease("{\"message\":\"API rate limit exceeded\"}") == null
                 && SelfUpdate.parseRelease("<html>") == null && SelfUpdate.parseRelease("") == null,
                 "una respuesta rara es 'no hay'");
+    }
+
+    /**
+     * De donde puede salir el zip (26-12-2026). Sin {@code neo.selfupdate.api}
+     * puesta, que es la que apaga las dos reglas para probar a mano.
+     */
+    private static void onlyFromGitHub(final Path tmp) throws IOException {
+        final String before = System.getProperty("neo.selfupdate.api");
+        System.clearProperty("neo.selfupdate.api");
+        try {
+            for (final String url : List.of(
+                    "https://github.com/AdrianLopez98/NeoForge/releases/download/v1/x.zip",
+                    "https://GitHub.com/x.zip")) {
+                final SelfUpdate.Release r = release(url);
+                check(r != null && url.equals(r.url()), "se baja de " + url);
+            }
+            for (final String url : List.of(
+                    "http://github.com/x.zip",
+                    "https://example.org/x.zip",
+                    "https://github.com.example.org/x.zip",
+                    "https://github.com@example.org/x.zip",
+                    // En la duda, no; y ninguna puede lanzar.
+                    "https://alguien@github.com/x.zip",
+                    "https://github.com:8443/x.zip",
+                    "https://github.com./x.zip",
+                    "https://github.com\\@example.org/x.zip",
+                    "https://g\u0131thub.com/x.zip",
+                    "https:///github.com/x.zip",
+                    "https:github.com/x.zip")) {
+                check(release(url) == null, "no se baja de " + url);
+            }
+
+            for (final String url : List.of(
+                    "https://release-assets.githubusercontent.com/x",
+                    "https://Release-Assets.GitHubUserContent.com/x",
+                    "https://release-assets.githubusercontent.com/x?sig=a|b",
+                    "https://github.com/x")) {
+                check(SelfUpdate.servedByGitHub(new URL(url)), "lo sirve GitHub: " + url);
+            }
+            for (final String url : List.of(
+                    "http://release-assets.githubusercontent.com/x",
+                    "https://githubusercontent.com.example.org/x",
+                    "https://otrogithubusercontent.com/x",
+                    "https://release-assets.githubusercontent.com@example.org/x")) {
+                check(!SelfUpdate.servedByGitHub(new URL(url)), "no lo sirve GitHub: " + url);
+            }
+
+            download(tmp.resolve("bajado.zip"));
+        } finally {
+            if (before == null) {
+                System.clearProperty("neo.selfupdate.api");
+            } else {
+                System.setProperty("neo.selfupdate.api", before);
+            }
+        }
+    }
+
+    /** Lo que se saca de una respuesta de GitHub con el zip en esa direccion. */
+    private static SelfUpdate.Release release(final String url) {
+        return SelfUpdate.parseRelease("{\"tag_name\":\"v1.0.51\",\"assets\":[{\"name\":\"" + SelfUpdate.ASSET
+                + "\",\"size\":3,\"digest\":\"sha256:" + SHA + "\",\"browser_download_url\":"
+                + new com.google.gson.JsonPrimitive(url) + "}]}");
+    }
+
+    /**
+     * La descarga entera contra un servidor de aqui, que redirige de 127.0.0.1 a
+     * localhost: asi se ve que se mira la direccion del final y no la primera.
+     */
+    private static void download(final Path to) throws IOException {
+        final byte[] zip = {1, 2, 3};
+        final HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final int port = server.getAddress().getPort();
+        server.createContext("/", x -> {
+            if (x.getRequestURI().getPath().equals("/x.zip")) {
+                x.getResponseHeaders().set("Location", "http://localhost:" + port + "/fin");
+                x.sendResponseHeaders(302, -1);
+            } else {
+                x.sendResponseHeaders(200, zip.length);
+                x.getResponseBody().write(zip);
+            }
+            x.close();
+        });
+        server.start();
+        try {
+            final String url = "http://127.0.0.1:" + port + "/x.zip";
+            final SelfUpdate.Release r = new SelfUpdate.Release("1.0.51", url, zip.length, SHA);
+            String why = whyNot(r, to);
+            check(why.startsWith("NOT_ON_GITHUB") && why.endsWith("//localhost") && !Files.exists(to),
+                    "si al final no lo sirve GitHub, no se escribe nada (" + why + ")");
+
+            System.setProperty("neo.selfupdate.api", "http://127.0.0.1:" + port);
+            check(release(url) != null, "probando a mano (neo.selfupdate.api), vale un servidor local");
+            why = whyNot(r, to);
+            check(why.isEmpty() && Files.size(to) == zip.length,
+                    "  y el zip se baja de el" + (why.isEmpty() ? "" : " (" + why + ")"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    /** Por que no se ha bajado, o "" si se ha bajado. */
+    private static String whyNot(final SelfUpdate.Release r, final Path to) throws IOException {
+        try {
+            SelfUpdate.download(r, to, (s, f) -> { }, null);
+            return "";
+        } catch (final SelfUpdate.UpdateException e) {
+            return e.getMessage();
+        }
     }
 
     private static void unzip(final Path tmp) throws IOException {
