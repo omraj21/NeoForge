@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -354,6 +355,7 @@ public final class NeoBackup {
             } else {
                 // 1. La copia de lo que se va a tocar: de los grupos que trae.
                 final Set<Group> touched = new HashSet<>(incoming.counts.keySet());
+                touched.addAll(groupsIn(places, pending));
                 final File backups = new File(places.root, BACKUPS);
                 final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
                 final File safety = new File(backups, "antes-de-importar-" + stamp + ".zip");
@@ -361,7 +363,7 @@ public final class NeoBackup {
                 pruneBackups(backups, 5);
                 result.setProperty("backup", safety.getAbsolutePath());
                 // 2. Y el zip.
-                final int[] n = apply(places, pending, mode, touched);
+                final int[] n = apply(places, pending, mode);
                 result.setProperty("mode", mode.name());
                 result.setProperty("written", String.valueOf(n[0]));
                 result.setProperty("kept", String.valueOf(n[1]));
@@ -408,13 +410,12 @@ public final class NeoBackup {
      * Escribe el zip. Devuelve {ficheros escritos, ficheros que ya habia y se
      * dejaron (modo ADD)}.
      */
-    static int[] apply(final Places places, final File zip, final Mode mode, final Set<Group> touched)
-            throws IOException {
+    static int[] apply(final Places places, final File zip, final Mode mode) throws IOException {
         final int[] n = {0, 0};
         if (mode == Mode.REPLACE) {
             // Queda como en el zip: fuera lo que habia en esos grupos (ya esta
             // en la copia). Los ajustes no se borran: se funden abajo.
-            for (final Group g : touched) {
+            for (final Group g : groupsIn(places, zip)) {
                 if (g == Group.SETTINGS) {
                     continue;
                 }
@@ -440,7 +441,7 @@ public final class NeoBackup {
                 if (dest == null) {
                     continue;
                 }
-                if (e.getName().equals(DATA + Group.SETTINGS.paths.get(0))) {
+                if (groupOf(e.getName()) == Group.SETTINGS) {
                     mergeSettings(z, e, dest, mode);
                     n[0]++;
                     continue;
@@ -461,42 +462,79 @@ public final class NeoBackup {
     }
 
     /**
+     * Los grupos de los que el zip trae algo de verdad. Su manifest no vale para
+     * decidir que se vacia: nombra tambien los que iban sin nada (26-12-2026).
+     */
+    private static Set<Group> groupsIn(final Places places, final File zip) throws IOException {
+        final Set<Group> out = EnumSet.noneOf(Group.class);
+        try (ZipFile z = new ZipFile(zip)) {
+            final java.util.Enumeration<? extends ZipEntry> all = z.entries();
+            while (all.hasMoreElements()) {
+                final ZipEntry e = all.nextElement();
+                if (!e.isDirectory() && destination(places, e.getName()) != null) {
+                    out.add(groupOf(e.getName()));
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Donde va una entrada del zip, o {@code null} si no es de un grupo
      * conocido o se sale de su carpeta ("zip slip": {@code ../../algo}).
      */
     static File destination(final Places places, final String name) throws IOException {
-        final String n = name.replace('\\', '/');
-        final File base;
-        final String rel;
-        if (n.startsWith(ADVENTURE)) {
-            base = places.adventure;
-            rel = n.substring(ADVENTURE.length());
-        } else if (n.startsWith(DATA)) {
-            rel = n.substring(DATA.length());
-            if (!inAnyGroup(rel)) {
-                return null;
-            }
-            base = places.root;
-        } else {
+        final String n = normal(name);
+        final Group g = groupOf(name);
+        if (g == null || !wanted(n.substring(n.lastIndexOf('/') + 1)) || deviceOnly(n)) {
             return null;
         }
-        if (rel.isEmpty() || !wanted(rel.substring(rel.lastIndexOf('/') + 1)) || deviceOnly(n)) {
-            return null;
-        }
-        final File dest = new File(base, rel).getCanonicalFile();
+        final File base = g == Group.ADVENTURE_SAVES ? places.adventure : places.root;
+        final File dest = new File(base, n.substring(n.indexOf('/') + 1)).getCanonicalFile();
         final String root = base.getCanonicalPath() + File.separator;
         return dest.getPath().startsWith(root) ? dest : null;
     }
 
-    private static boolean inAnyGroup(final String rel) {
+    /** De que grupo es una entrada del zip, o {@code null} si de ninguno. */
+    private static Group groupOf(final String name) {
+        final String n = normal(name);
+        if (n == null) {
+            return null;
+        }
+        if (n.startsWith(ADVENTURE)) {
+            return Group.ADVENTURE_SAVES;
+        }
         for (final Group g : Group.values()) {
             for (final String p : g.paths) {
-                if (p.endsWith("/") ? rel.startsWith(p) : rel.equals(p)) {
-                    return true;
+                if (p.endsWith("/") ? n.startsWith(DATA + p) : n.equals(DATA + p)) {
+                    return g;
                 }
             }
         }
-        return false;
+        return null;
+    }
+
+    /**
+     * El nombre de una entrada con "/", o {@code null} si es una ruta absoluta,
+     * con letra de unidad o con algun ".." por el medio. Va ANTES de mirar el
+     * grupo: "neo/avatars/../otra-cosa" empieza como uno y no lo es.
+     */
+    private static String normal(final String name) {
+        final String n = name.replace('\\', '/');
+        for (final String part : n.split("/", -1)) {
+            // Windows quita los puntos y los espacios del final: ".. " tambien sube.
+            if (part.replace('.', ' ').trim().isEmpty()) {
+                return null;
+            }
+        }
+        // Solo al principio de la ruta: un Mac guarda con ":" la barra de una
+        // carpeta que se llame "U/R", y esos mazos no se pueden perder.
+        final String path = n.substring(n.indexOf('/') + 1);
+        return drive(n) || drive(path) ? null : n;
+    }
+
+    private static boolean drive(final String path) {
+        return path.length() > 1 && path.charAt(1) == ':' && Character.isLetter(path.charAt(0));
     }
 
     /**

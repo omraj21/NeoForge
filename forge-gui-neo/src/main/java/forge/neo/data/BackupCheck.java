@@ -191,6 +191,7 @@ public final class BackupCheck {
                     "un zip malo ha hecho algo: " + r3);
 
             newFolders(tmp);
+            realContents(tmp);
         } finally {
             delete(tmp);
         }
@@ -256,6 +257,58 @@ public final class BackupCheck {
             + "date=2026-12-26 19\\:50\ndecks=2\nformat=1\ngroup.ACHIEVEMENTS=0\ngroup.ADVENTURE_SAVES=1\n"
             + "group.DECKS=2\ngroup.LOOK=0\ngroup.PUZZLES=0\ngroup.QUEST=1\ngroup.SETTINGS=1\n"
             + "group.TOURNAMENT=0\nplatform=linux\nversion=1.0.77\n";
+
+    /** Lo que se vacia lo decide lo que trae el zip, no lo que dice su manifest (26-12-2026). */
+    private static void realContents(final File tmp) throws IOException {
+        final File to = new File(tmp, "contenido");
+        write(to, "decks/commander/Mio.dck", "mio");
+        write(to, "quest/saves/Mia.dat", "mia");
+        write(to, "adventure/Shandalar/slot1.sav", "mia");
+        write(to, "neo/avatars/yo.png", "mio");
+        write(to, "neo/music/mia.mp3", "mia");
+        writeProps(to, "preferences/neo.properties", "uiScale", "0.8", "mio", "1");
+        final File zip = zip(new File(tmp, "contenido.zip"),
+                "data/decks/commander/Nuevo.dck", "nuevo",
+                "data/quest/Thumbs.db", "basura",
+                "data/neo/avatars/../import-en-curso", "fuera de su carpeta",
+                "data/neo/music/nueva.mp3", "nueva",
+                "data\\preferences\\neo.properties", "uiScale=1.5\nnuevo=1\n",
+                NeoBackup.MANIFEST, "format=1\ngroup.DECKS=1\ngroup.QUEST=4\ngroup.ADVENTURE_SAVES=2\ngroup.LOOK=0\n");
+        final Map<String, String> mine = tree(to, "quest", "adventure", "neo/avatars");
+        final Properties r = importar(to, zip, NeoBackup.Mode.REPLACE);
+        check(mine.equals(tree(to, "quest", "adventure", "neo/avatars")),
+                "Reemplazar no vacia una carpeta de la que el zip no trae nada, aunque el manifest la nombre",
+                "Reemplazar ha vaciado carpetas que el zip no trae: " + tree(to, "quest", "adventure", "neo/avatars"));
+        check(tree(to, "decks").keySet().toString().equals("[decks/, decks/commander/, decks/commander/Nuevo.dck]")
+                        && tree(to, "neo/music").keySet().toString().equals("[neo/music/, neo/music/nueva.mp3]")
+                        && names(new File(r.getProperty("backup"))).contains("data/neo/music/mia.mp3"),
+                "las que si trae quedan como en el zip, y lo que habia esta en la copia aunque el manifest las calle",
+                "no ha quedado como en el zip: " + r + " " + tree(to));
+        final Properties p = readProps(to, "preferences/neo.properties");
+        check("0.8".equals(p.getProperty("uiScale")) && "1".equals(p.getProperty("mio"))
+                        && "1".equals(p.getProperty("nuevo")),
+                "unos ajustes con la ruta al estilo de Windows se funden igual", "ajustes sin fundir: " + p);
+
+        final NeoBackup.Places x = places(new File(tmp, "x"));
+        final StringBuilder in = new StringBuilder();
+        for (final String bad : new String[] {
+                "data/neo/avatars/../import-en-curso", "data/decks/./a.dck", "data/decks//a.dck",
+                "data/decks/.. /a.dck", "data/decks/... /a.dck", "data\\decks\\..\\..\\a.dck", "/data/decks/a.dck",
+                "\\\\pc\\data\\decks\\a.dck", "C:/data/decks/a.dck", "C:\\data\\decks\\a.dck",
+                "adventure/C:/a.sav", "adventure/C:a.sav", "adventure//a.sav", "data/decks/", "adventure/"}) {
+            if (NeoBackup.destination(x, bad) != null) {
+                in.append(" [").append(bad).append(']');
+            }
+        }
+        check(in.length() == 0 && !new File(to, "neo/import-en-curso").exists(),
+                "ninguna ruta con .., absoluta o con letra de unidad pasa por buena", "aceptadas:" + in);
+        // Un Mac guarda con ":" la barra de una carpeta llamada "U/R".
+        check(new File(x.root, "decks/U:R/a.dck").getAbsoluteFile()
+                        .equals(NeoBackup.destination(x, "data/decks/U:R/a.dck").getAbsoluteFile())
+                        && new File(x.root, "decks/v1..2/a.dck").getAbsoluteFile()
+                        .equals(NeoBackup.destination(x, "data\\decks\\v1..2\\a.dck").getAbsoluteFile()),
+                "y una carpeta con dos puntos en el nombre si", "ha rechazado una carpeta buena");
+    }
 
     // ------------------------------------------------------------------
 
