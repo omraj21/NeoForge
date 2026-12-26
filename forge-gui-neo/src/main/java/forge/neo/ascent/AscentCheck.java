@@ -130,6 +130,7 @@ public final class AscentCheck {
             mesasSinFichas();
             cerrarAMedias();
             salirALaFuerza();
+            descansoUnaSolaVez();
             temaDeTribu();
             curvaDeSalida();
             salidaSinRaras();
@@ -5203,6 +5204,76 @@ public final class AscentCheck {
         check(AscentRun.current() == null && !forge.neo.NeoSettings.getBool("ascent.active", false)
                         && !perdida.containsKey("ascent.deck") && tarde.equals(perdida),
                 "a la fuerza: una run perdida no vuelve aunque su partida acabe despues");
+    }
+
+    /**
+     * El descanso es UNA accion (26-12-2026): en Commander se quitaba una carta,
+     * se volvia atras y se curaba tambien, o se cerraba el juego y a empezar.
+     */
+    private static void descansoUnaSolaVez() {
+        final AscentRun run = demoRun(AscentRun.Mode.COMMANDER);
+        final AscentNode nodo = run == null ? null : walkTo(run, AscentNode.Kind.REST);
+        if (nodo == null) {
+            fail("descanso, una vez: no se ha llegado a ninguno");
+            return;
+        }
+        final int[] veces = {0};
+        final AscentRest rest = new AscentRest(() -> {
+            veces[0]++;
+            run.clear(nodo);
+        });
+        check(rest.canGoBack() && veces[0] == 0 && !isDone(AscentRun.current(), nodo),
+                "descanso, una vez: antes de quitar la primera carta se puede volver a elegir");
+        rest.use();
+        final AscentRun leida = AscentRun.current();
+        check(!rest.canGoBack() && veces[0] == 1, "descanso, una vez: al quitarla ya no se vuelve a elegir");
+        check(isDone(leida, nodo) && !leida.canEnter(nodo),
+                "descanso, una vez: al volver a cargar, el nodo ya esta resuelto");
+        rest.use();
+        check(veces[0] == 1 && !rest.canGoBack(), "descanso, una vez: la segunda carta no lo gasta otra vez");
+        run.discard();
+    }
+
+    /** Si ese nodo consta como resuelto en esa run, leido de su mapa. */
+    private static boolean isDone(final AscentRun run, final AscentNode node) {
+        return run.map().node(node.getRow(), node.getCol()).isCleared();
+    }
+
+    /**
+     * Lleva la run hasta poder entrar en un nodo de esa clase, resolviendo los de
+     * antes y pasando de acto si en este no hay camino. Null si no lo encuentra.
+     */
+    private static AscentNode walkTo(final AscentRun run, final AscentNode.Kind kind) {
+        do {
+            for (final AscentNode first : run.available()) {
+                final List<AscentNode> path = pathTo(first, kind);
+                if (!path.isEmpty()) {
+                    for (final AscentNode n : path.subList(0, path.size() - 1)) {
+                        run.clear(n);
+                    }
+                    return path.get(path.size() - 1);
+                }
+            }
+        } while (run.nextAct());
+        return null;
+    }
+
+    /** El camino desde ese nodo hasta uno de esa clase, los dos incluidos. Vacio si no hay. */
+    private static List<AscentNode> pathTo(final AscentNode from, final AscentNode.Kind kind) {
+        final List<AscentNode> path = new ArrayList<>();
+        if (from.getKind() == kind) {
+            path.add(from);
+            return path;
+        }
+        for (final AscentNode n : from.getNext()) {
+            final List<AscentNode> rest = pathTo(n, kind);
+            if (!rest.isEmpty()) {
+                path.add(from);
+                path.addAll(rest);
+                return path;
+            }
+        }
+        return path;
     }
 
     /**

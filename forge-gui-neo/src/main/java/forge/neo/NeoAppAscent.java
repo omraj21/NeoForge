@@ -5,6 +5,7 @@ import forge.neo.ascent.AscentEvent;
 import forge.neo.ascent.AscentFeat;
 import forge.neo.ascent.AscentNode;
 import forge.neo.ascent.AscentRelics;
+import forge.neo.ascent.AscentRest;
 import forge.neo.ascent.AscentRewards;
 import forge.neo.ascent.AscentRun;
 import forge.neo.ascent.AscentShop;
@@ -597,7 +598,8 @@ final class NeoAppAscent {
             demo.recordLife(Boolean.getBoolean("neo.ascent.restFull")
                     ? demo.getMaxLife()
                     : Math.max(1, demo.getMaxLife() / 2));
-            app.scene.setRoot(new AscentRestScreen(demo, app.cardWidth, () -> showMap(demo)));
+            app.scene.setRoot(new AscentRestScreen(demo, new AscentRest(() -> { }), app.cardWidth,
+                    () -> showMap(demo)));
             app.applyScale();
             return;
         }
@@ -652,7 +654,8 @@ final class NeoAppAscent {
             return;
         }
         if (node.getKind() == AscentNode.Kind.REST) {
-            app.scene.setRoot(new AscentRestScreen(run, app.cardWidth, () -> {
+            // Resuelto al quitar la primera carta, o al salir si te curas.
+            app.scene.setRoot(new AscentRestScreen(run, new AscentRest(() -> run.clear(node)), app.cardWidth, () -> {
                 run.clear(node);
                 showMap(run);
             }));
