@@ -4,9 +4,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -84,7 +84,8 @@ public final class BackupCheck {
             write(a, "neo/neo.log", "registro");
             write(a, "preferences/forge.preferences", "no-va");
             writeProps(a, "preferences/neo.properties",
-                    "uiScale", "1.5", "ascent.active", "true", "aiProfile", "Reckless", "language", "en-US");
+                    "uiScale", "1.5", "ascent.active", "true", "aiProfile", "Reckless", "language", "en-US",
+                    "playerName", "Ñandú 日本", "nota.Evasión", "sí");
 
             final File zip = new File(tmp, "NeoForge-datos.zip");
             final NeoBackup.Summary out = NeoBackup.export(pa, zip, false, "1.0.8", "windows");
@@ -124,7 +125,8 @@ public final class BackupCheck {
             final NeoBackup.Places pb = new NeoBackup.Places(b, new File(b, "adventure"));
             write(b, "decks/commander/Atraxa.dck", "[metadata]\nName=Atraxa\n# la mia\n");
             write(b, "decks/commander/Solo mio.dck", "[metadata]\nName=Solo mio\n");
-            writeProps(b, "preferences/neo.properties", "uiScale", "0.8", "aiProfile", "Cautious");
+            writeProps(b, "preferences/neo.properties", "uiScale", "0.8", "aiProfile", "Cautious",
+                    "mio.Canción", "año 日本");
             NeoBackup.stage(b, zip, NeoBackup.Mode.ADD);
             check(NeoBackup.hasPending(b), "importar deja el zip preparado para el arranque", "no queda pendiente");
             NeoBackup.applyPending(pb);
@@ -143,6 +145,10 @@ public final class BackupCheck {
             check("Cautious".equals(pAdd.getProperty("aiProfile")) && "true".equals(pAdd.getProperty("ascent.active")),
                     "ajustes: se quedan los tuyos y entran los que no tenias (la run de Ascenso)",
                     "ajustes mal fundidos: " + pAdd);
+            check("Ñandú 日本".equals(pAdd.getProperty("playerName")) && "sí".equals(pAdd.getProperty("nota.Evasión"))
+                            && "año 日本".equals(pAdd.getProperty("mio.Canción")),
+                    "los acentos y el japones llegan enteros, en el valor y en el nombre de la clave",
+                    "acentos estropeados: " + pAdd);
             final Properties r1 = NeoBackup.takeResult(b);
             check(r1 != null && r1.getProperty("error") == null && new File(r1.getProperty("backup", "-")).isFile(),
                     "antes de tocar nada queda la copia de lo que habia (" + (r1 == null ? "?" : new File(r1.getProperty("backup", "-")).getName()) + ")",
@@ -159,6 +165,9 @@ public final class BackupCheck {
             final Properties pRep = readProps(b, "preferences/neo.properties");
             check("0.8".equals(pRep.getProperty("uiScale")) && "Reckless".equals(pRep.getProperty("aiProfile")),
                     "ajustes: los del zip, menos la escala de este dispositivo", "ajustes mal: " + pRep);
+            check("Ñandú 日本".equals(pRep.getProperty("playerName")) && "sí".equals(pRep.getProperty("nota.Evasión"))
+                            && "año 日本".equals(pRep.getProperty("mio.Canción")),
+                    "y Reemplazar tampoco estropea los acentos", "acentos estropeados al reemplazar: " + pRep);
             final Properties r2 = NeoBackup.takeResult(b);
             check(r2 != null && "REPLACE".equals(r2.getProperty("mode")),
                     "y el resultado dice que fue Reemplazar", "resultado: " + r2);
@@ -207,6 +216,7 @@ public final class BackupCheck {
         }
     }
 
+    /** Como {@code NeoSettings}: por bytes, no por letras. Con un Reader UTF-8 no se veia que se estropeaban los acentos. */
     private static void writeProps(final File root, final String rel, final String... kv) throws IOException {
         final Properties p = new Properties();
         for (int i = 0; i + 1 < kv.length; i += 2) {
@@ -214,8 +224,8 @@ public final class BackupCheck {
         }
         final File f = new File(root, rel);
         f.getParentFile().mkdirs();
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(f), StandardCharsets.UTF_8)) {
-            p.store(w, null);
+        try (OutputStream out = new FileOutputStream(f)) {
+            p.store(out, null);
         }
     }
 
@@ -225,8 +235,8 @@ public final class BackupCheck {
 
     private static Properties readProps(final File root, final String rel) throws IOException {
         final Properties p = new Properties();
-        try (Reader r = new InputStreamReader(new FileInputStream(new File(root, rel)), StandardCharsets.UTF_8)) {
-            p.load(r);
+        try (InputStream in = new FileInputStream(new File(root, rel))) {
+            p.load(in);
         }
         return p;
     }

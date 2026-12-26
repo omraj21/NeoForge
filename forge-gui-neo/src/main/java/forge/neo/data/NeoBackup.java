@@ -516,16 +516,14 @@ public final class NeoBackup {
      */
     static void mergeSettings(final ZipFile z, final ZipEntry e, final File dest, final Mode mode)
             throws IOException {
+        // Por bytes, como los guarda NeoSettings (ISO-8859-1 con escapes). Con un
+        // Reader UTF-8 "Evasion" con acento salia rota, tambien en el nombre de la
+        // clave, y el draft o el torneo con ese nombre no se encontraba (26-12-2026).
         final Properties incoming = new Properties();
-        try (Reader r = new InputStreamReader(z.getInputStream(e), StandardCharsets.UTF_8)) {
-            incoming.load(r);
+        try (InputStream in = z.getInputStream(e)) {
+            incoming.load(in);
         }
-        final Properties mine = new Properties();
-        if (dest.isFile()) {
-            try (Reader r = new InputStreamReader(new FileInputStream(dest), StandardCharsets.UTF_8)) {
-                mine.load(r);
-            }
-        }
+        final Properties mine = dest.isFile() ? SafeFiles.load(dest) : new Properties();
         final Map<String, String> merged = new LinkedHashMap<>();
         for (final String k : mine.stringPropertyNames()) {
             merged.put(k, mine.getProperty(k));
@@ -544,9 +542,7 @@ public final class NeoBackup {
             out.setProperty(x.getKey(), x.getValue());
         }
         dest.getParentFile().mkdirs();
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(dest), StandardCharsets.UTF_8)) {
-            out.store(w, "Neo Forge");
-        }
+        SafeFiles.store(out, dest, "Neo Forge");
     }
 
     private static void clear(final File dir) {
