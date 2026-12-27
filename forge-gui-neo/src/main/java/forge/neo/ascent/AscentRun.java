@@ -47,6 +47,35 @@ public final class AscentRun {
     private static final String PREFIX = "ascent.";
     private static final String ACTIVE = PREFIX + "active";
 
+    /**
+     * Las claves de la run, sin {@code ascent.}. <b>Una clave nueva de la run se
+     * anade aqui</b>: {@link #discard} las borra, y al importar una copia entran
+     * todas o ninguna. Las preferencias y los desbloqueos no van, que no son de
+     * la run.
+     *
+     * <p>En una clase aparte porque la copia se importa antes de arrancar el
+     * motor, y leerlas de {@code AscentRun} lo cargaria.
+     */
+    public static final class Keys {
+        private static final String[] RUN = {"active", "mode", "seed", "act", "life", "maxLife",
+                "credits", "ascension", "deck", "node", "cleared", "relics", "cut", "pool",
+                "endless", "won", "code", "fromCode", "melee", "copies", "wards", "relicsGone", "shieldsBroken",
+                "duplicated", "theme", "fighting"};
+
+        private Keys() {
+        }
+
+        /** Si es de la run esta clave de los ajustes, con su {@code ascent.}. */
+        public static boolean contains(final String key) {
+            for (final String k : RUN) {
+                if (key.equals(PREFIX + k)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     private Mode mode;
     private long seed;
     private int act;
@@ -674,11 +703,10 @@ public final class AscentRun {
             demoRun = null;
             return;
         }
-        for (final String k : new String[]{"mode", "seed", "act", "life", "maxLife",
-                "credits", "ascension", "deck", "node", "cleared", "relics", "cut", "pool",
-                "endless", "won", "code", "fromCode", "melee", "copies", "wards", "relicsGone", "shieldsBroken",
-                "duplicated", "theme", "fighting"}) {
-            NeoSettings.set(PREFIX + k, null);
+        for (final String k : NeoSettings.keysWithPrefix(PREFIX)) {
+            if (Keys.contains(k)) {
+                NeoSettings.set(k, null);
+            }
         }
         NeoSettings.setBool(ACTIVE, false);
         NeoSettings.save();

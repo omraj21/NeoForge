@@ -4303,7 +4303,10 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         final String body;
         if (r.getProperty("error") != null) {
             title = NeoText.get("import.failed.title");
-            body = NeoText.get("import.failed.body", r.getProperty("error"));
+            // Con "partial" los datos no han vuelto todos a su sitio: "no se ha
+            // tocado nada" seria mentira (26-12-2026).
+            body = r.getProperty("partial") == null ? NeoText.get("import.failed.body", r.getProperty("error"))
+                    : NeoText.get("import.failed.partial", r.getProperty("backup"));
         } else {
             title = NeoText.get("import.done.title");
             final String from = r.getProperty("from", "");

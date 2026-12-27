@@ -2,6 +2,7 @@ package forge.neo.data;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -11,6 +12,7 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.Reader;
+import java.io.SyncFailedException;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -18,15 +20,17 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Date;
 import java.util.EnumMap;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 /**
@@ -53,6 +57,7 @@ import java.util.zip.ZipOutputStream;
  * {@link #applyPending} lo aplica en el siguiente arranque, antes de que el
  * motor lea nada — como la mudanza de carpeta de Android. Y antes de tocar
  * nada, una copia de lo que habia ({@code neo/backups}): importar se deshace.
+ * Si falla o se corta a la mitad se deshace solo ({@link ImportJournal}).
  */
 public final class NeoBackup {
 
@@ -74,6 +79,12 @@ public final class NeoBackup {
         PUZZLES("puzzle/"),
         TOURNAMENT("tournament/"),
         LOOK("neo/avatars/", "neo/playmats/", "neo/sleeves/"),
+        /** La partida de Rogue Commander: la guarda el motor ({@code RogueIO}). */
+        ROGUE("rogue-commander/"),
+        /** Los cubos traidos de CubeCobra. */
+        CUBES("neo/cubes/"),
+        /** Los perfiles de la IA del jugador. */
+        AI_PROFILES("neo/ai/"),
         SETTINGS("preferences/neo.properties"),
         MUSIC("neo/music/", "custom/");
 
@@ -101,7 +112,7 @@ public final class NeoBackup {
     }
 
     public enum Mode {
-        /** Lo que ya tienes no se toca: solo entra lo que falta. */
+        /** Lo que ya tienes no se toca: solo entra lo que falta, y lo que va junto, entero ({@link ImportBlocks}). */
         ADD,
         /** Queda como en el zip (lo tuyo va antes a una copia). */
         REPLACE
@@ -158,7 +169,8 @@ public final class NeoBackup {
             parent.mkdirs();
         }
         final File tmp = new File(zip.getPath() + ".tmp");
-        try (ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(new FileOutputStream(tmp)))) {
+        try (FileOutputStream file = new FileOutputStream(tmp);
+             ZipOutputStream out = new ZipOutputStream(new BufferedOutputStream(file))) {
             for (final Group g : Group.values()) {
                 if (!groups.contains(g)) {
                     continue;
@@ -194,6 +206,16 @@ public final class NeoBackup {
             m.store(w, "Neo Forge");
             w.flush();
             out.closeEntry();
+            out.finish();
+            out.flush();
+            try {
+                file.getFD().sync(); // al importar, esta copia es lo que queda de lo de antes
+            } catch (final SyncFailedException e) {
+                // hay discos de red que no lo admiten
+            }
+        } catch (final IOException | RuntimeException e) {
+            tmp.delete(); // con el disco lleno, lo que deja a medias lo dejaria lleno
+            throw e;
         }
         if (zip.exists() && !zip.delete()) {
             throw new IOException("no se puede sustituir " + zip);
@@ -238,11 +260,20 @@ public final class NeoBackup {
         return (ADVENTURE + "settings.json").equals(zipName);
     }
 
-    /** Lo que nunca va: registros, cerrojos y basura del sistema. */
+    /** Lo que nunca va: registros, cerrojos, basura del sistema y lo apartado. */
     static boolean wanted(final String name) {
         final String n = name.toLowerCase(Locale.ROOT);
         return !n.endsWith(".log") && !n.endsWith(".lock") && !n.equals("thumbs.db")
-                && !n.equals(".ds_store") && !n.endsWith(".tmp");
+                && !n.equals(".ds_store") && !n.equals("icon\r") && !n.endsWith(".tmp") && !setAside(name);
+    }
+
+    /**
+     * Un fichero del jugador que el juego aparto en este equipo: lo ilegible
+     * ({@code .broken-<fecha>}) y lo de una importacion ({@link ImportJournal}).
+     * Como no va en ninguna copia, Reemplazar no lo puede quitar.
+     */
+    private static boolean setAside(final String name) {
+        return name.endsWith(ImportJournal.ASIDE) || name.matches("(?s).*\\.broken-[0-9-]+");
     }
 
     private static void addFile(final ZipOutputStream out, final File f, final String name) throws IOException {
@@ -259,13 +290,13 @@ public final class NeoBackup {
     /** Lo que trae; {@code valid} a false si no es una copia de Neo Forge. */
     public static Summary inspect(final File zip) {
         final Summary s = new Summary();
-        try (ZipFile z = new ZipFile(zip)) {
-            final ZipEntry e = z.getEntry(MANIFEST);
+        try (ImportZip z = new ImportZip(zip, Integer.MAX_VALUE, ImportZip.MAX_SMALL)) {
+            final ZipEntry e = z.entry(MANIFEST);
             if (e == null) {
                 return s;
             }
             final Properties m = new Properties();
-            try (Reader r = new InputStreamReader(z.getInputStream(e), StandardCharsets.UTF_8)) {
+            try (Reader r = new InputStreamReader(new ByteArrayInputStream(z.read(e)), StandardCharsets.UTF_8)) {
                 m.load(r);
             }
             s.version = m.getProperty("version", "");
@@ -305,18 +336,47 @@ public final class NeoBackup {
     public static void stage(final File root, final File zip, final Mode mode) throws IOException {
         final File dest = new File(root, PENDING);
         dest.getParentFile().mkdirs();
-        try (InputStream in = new BufferedInputStream(new FileInputStream(zip));
-             OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
-            copy(in, out);
-        }
+        // El modo antes que el zip, y sin el zip de otra vez: si se corta aqui,
+        // el siguiente arranque no puede reemplazar con uno que era para anyadir.
+        dest.delete();
         try (Writer w = new OutputStreamWriter(new FileOutputStream(new File(root, PENDING_MODE)),
                 StandardCharsets.UTF_8)) {
             w.write(mode.name());
         }
+        try (InputStream in = new BufferedInputStream(new FileInputStream(zip));
+             OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
+            copy(in, out);
+        }
     }
 
+    /** Si hay algo que hacer al arrancar: un zip, o una importacion que se quedo a medias. */
     public static boolean hasPending(final File root) {
-        return new File(root, PENDING).isFile();
+        return new File(root, PENDING).isFile() || ImportJournal.exists(new File(root, ImportJournal.FILE));
+    }
+
+    /**
+     * Por aqui las pruebas hacen fallar o cortan la importacion: se llama antes de
+     * cada cambio en los datos del jugador, y despues de escribir cada entrada. Y
+     * cambian los limites del zip, que con los de verdad harian falta 4 GB.
+     */
+    static class Probe {
+        int maxEntries = ImportZip.MAX_ENTRIES;
+        long maxBytes = ImportZip.MAX_BYTES;
+
+        void at(final String step) throws IOException {
+        }
+    }
+
+    /** Un "no" con motivo. Sale tal cual en la ventana: por eso no va en ningun idioma. */
+    static final class Refused extends IOException {
+        Refused(final String why) {
+            super(why);
+        }
+
+        @Override
+        public String toString() {
+            return getMessage();
+        }
     }
 
     /**
@@ -325,12 +385,50 @@ public final class NeoBackup {
      * abrir. Lo que haya pasado queda en {@link #takeResult}.
      */
     public static void applyPending(final Places places) {
-        final File pending = new File(places.root, PENDING);
-        if (!pending.isFile()) {
-            return;
+        applyPending(places, new Probe());
+    }
+
+    static void applyPending(final Places places, final Probe probe) {
+        try {
+            final ImportJournal old = ImportJournal.read(places.root);
+            if ((old == null || finish(places, old, probe)) && new File(places.root, PENDING).isFile()) {
+                importPending(places, probe);
+            }
+        } catch (final RuntimeException | Error e) {
+            // Aqui no se deshace nada: queda el diario, y lo hace el siguiente arranque.
+            System.err.println("[neo] importar: " + e);
         }
+    }
+
+    /** Termina lo que otro arranque dejo a medias. {@code false}: hoy no se importa nada. */
+    private static boolean finish(final Places places, final ImportJournal old, final Probe probe) {
+        final Properties result = new Properties();
+        if (old.isStarted()) {
+            old.undo(probe);
+            result.setProperty("error", "interrupted");
+            report(places.root, result);
+        } else if (old.isDone()) {
+            final File pending = new File(places.root, PENDING);
+            final boolean another = pending.isFile() && !old.isMine(pending);
+            if (old.clean(probe)) {
+                return true;
+            }
+            if (another) {
+                // Lo apartado sigue ahi: no hay donde apartar lo de ahora.
+                discardPending(places.root);
+                result.setProperty("error", "interrupted: " + new File(places.root, ImportJournal.FILE));
+                report(places.root, result);
+            }
+        }
+        // Y si el diario no se entiende no se toca nada, ni el zip: lo cuenta takeResult.
+        return false;
+    }
+
+    private static void importPending(final Places places, final Probe probe) {
+        final File pending = new File(places.root, PENDING);
         final File modeFile = new File(places.root, PENDING_MODE);
         final Properties result = new Properties();
+        ImportJournal done = null;
         try {
             Mode mode = Mode.ADD;
             if (modeFile.isFile()) {
@@ -344,153 +442,318 @@ public final class NeoBackup {
             }
             final Summary incoming = inspect(pending);
             if (!incoming.valid) {
-                result.setProperty("error", "not-a-backup");
-            } else {
-                // 1. La copia de lo que se va a tocar: de los grupos que trae.
-                final Set<Group> touched = new HashSet<>(incoming.counts.keySet());
-                final File backups = new File(places.root, BACKUPS);
-                final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
-                final File safety = new File(backups, "antes-de-importar-" + stamp + ".zip");
-                export(places, safety, touched, "", "backup");
-                pruneBackups(backups, 5);
-                result.setProperty("backup", safety.getAbsolutePath());
-                // 2. Y el zip.
-                final int[] n = apply(places, pending, mode, touched);
-                result.setProperty("mode", mode.name());
-                result.setProperty("written", String.valueOf(n[0]));
-                result.setProperty("kept", String.valueOf(n[1]));
-                result.setProperty("decks", String.valueOf(incoming.decks));
-                result.setProperty("from", incoming.platform);
-                result.setProperty("version", incoming.version);
+                throw new Refused("not-a-backup");
             }
-        } catch (final IOException | RuntimeException e) {
+            final Work work = prepare(places, pending, mode, probe);
+            // 1. La copia de lo que se va a tocar: de los grupos que trae. Cuando ya se
+            // sabe que se puede importar: solo se guardan cinco, y repetir una que no
+            // se puede acabaria echando la buena.
+            final Set<Group> touched = new HashSet<>(incoming.counts.keySet());
+            touched.addAll(work.groups);
+            final File backups = new File(places.root, BACKUPS);
+            final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+            final File safety = new File(backups, "antes-de-importar-" + stamp + ".zip");
+            export(places, safety, touched, "", "backup");
+            pruneBackups(backups, 5);
+            result.setProperty("backup", safety.getAbsolutePath());
+            // 2. Y el zip.
+            apply(places, pending, mode, work, probe);
+            done = work.journal;
+            result.setProperty("mode", mode.name());
+            result.setProperty("written", String.valueOf(work.written));
+            result.setProperty("kept", String.valueOf(work.kept));
+            result.setProperty("decks", String.valueOf(incoming.decks));
+            result.setProperty("from", incoming.platform);
+            result.setProperty("version", incoming.version);
+        } catch (final IOException | RuntimeException | Error e) {
             result.setProperty("error", String.valueOf(e));
-        } finally {
-            // Se borre como se borre: un zip pendiente que falla no puede
-            // volver a intentarse en cada arranque.
-            pending.delete();
-            modeFile.delete();
-            final File out = new File(places.root, RESULT);
-            try (Writer w = new OutputStreamWriter(new FileOutputStream(out), StandardCharsets.UTF_8)) {
-                result.store(w, "Neo Forge");
-            } catch (final IOException ignored) {
-                // sin resultado: el juego abre igual
-            }
+        }
+        report(places.root, result);
+        if (done != null) {
+            done.clean(probe);
+        } else if (!ImportJournal.exists(new File(places.root, ImportJournal.FILE))) {
+            // Un zip que falla no puede volver a intentarse en cada arranque.
+            discardPending(places.root);
+        }
+    }
+
+    private static void discardPending(final File root) {
+        new File(root, PENDING).delete();
+        new File(root, PENDING_MODE).delete();
+    }
+
+    private static void report(final File root, final Properties result) {
+        final File out = new File(root, RESULT);
+        try {
+            SafeFiles.store(result, out, "Neo Forge");
+        } catch (final IOException e) {
+            out.delete(); // sin resultado el juego abre igual, pero el de otra vez enganyaria
         }
     }
 
     /**
      * Lo que paso en la ultima importacion, una vez (se borra al leerlo), o
-     * {@code null} si no hubo ninguna.
+     * {@code null} si no hubo ninguna. Con {@code partial}, los datos no han
+     * vuelto del todo a su sitio: hay que cerrar el juego y abrirlo otra vez.
      */
     public static Properties takeResult(final File root) {
         final File f = new File(root, RESULT);
-        if (!f.isFile()) {
-            return null;
+        Properties p = null;
+        if (f.isFile()) {
+            try {
+                p = SafeFiles.load(f);
+            } catch (final IOException e) {
+                p = new Properties();
+                p.setProperty("error", String.valueOf(e));
+            }
+            f.delete();
         }
-        final Properties p = new Properties();
-        try (Reader r = new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8)) {
-            p.load(r);
-        } catch (final IOException e) {
-            p.setProperty("error", String.valueOf(e));
+        // Lo dice el diario y no el resultado: con el disco lleno, el resultado
+        // tampoco se ha podido escribir.
+        final ImportJournal journal = ImportJournal.read(root);
+        if (journal != null && !journal.isDone()) {
+            p = p == null ? new Properties() : p;
+            p.setProperty("partial", "true");
+            if (p.getProperty("error") == null) {
+                p.setProperty("error", "interrupted");
+            }
+            if (p.getProperty("backup") == null) {
+                p.setProperty("backup", new File(root, BACKUPS).getAbsolutePath());
+            }
         }
-        f.delete();
         return p;
     }
 
-    /**
-     * Escribe el zip. Devuelve {ficheros escritos, ficheros que ya habia y se
-     * dejaron (modo ADD)}.
-     */
-    static int[] apply(final Places places, final File zip, final Mode mode, final Set<Group> touched)
+    /** Todo lo que va a hacer una importacion, decidido antes de tocar nada. */
+    private static final class Work {
+        /** De los que el zip trae algo de verdad, y no los que nombra su manifest. */
+        final Set<Group> groups = EnumSet.noneOf(Group.class);
+        /** Lo que se escribe: el nombre en el zip y donde va. */
+        final Map<String, File> files = new HashMap<>();
+        /** Los ajustes ya fundidos, o {@code null} si el zip no trae. */
+        Properties settings;
+        ImportJournal journal;
+        int written;
+        /** Lo que ya habia y se deja (modo ADD). */
+        int kept;
+    }
+
+    /** Mira el zip entero y decide. Si algo no cuadra lanza, y no ha cambiado nada. */
+    private static Work prepare(final Places places, final File zip, final Mode mode, final Probe probe)
             throws IOException {
-        final int[] n = {0, 0};
-        if (mode == Mode.REPLACE) {
-            // Queda como en el zip: fuera lo que habia en esos grupos (ya esta
-            // en la copia). Los ajustes no se borran: se funden abajo.
-            for (final Group g : touched) {
-                if (g == Group.SETTINGS) {
+        final Work w = new Work();
+        final Set<File> created = new LinkedHashSet<>();
+        final List<File> replaced = new ArrayList<>();
+        try (ImportZip z = new ImportZip(zip, probe.maxEntries, probe.maxBytes)) {
+            // Por su nombre con "/": hay que verlos todos antes de decidir ninguno.
+            final Map<String, ZipEntry> entries = new LinkedHashMap<>();
+            for (final ZipEntry e : z.entries()) {
+                final String name = e.getName();
+                if (!e.isDirectory() && destination(places, name) != null) {
+                    entries.put(normal(name), e);
+                    w.groups.add(groupOf(name));
+                }
+            }
+            final ZipEntry settings = entries.remove(DATA + Group.SETTINGS.paths.get(0));
+            final Properties mine = settings == null ? null : currentSettings(places.root);
+            final Properties theirs = settings == null ? null : z.settings(settings);
+            final ImportBlocks blocks = new ImportBlocks(places.root, mode, z, entries, mine, theirs);
+            if (settings != null) {
+                w.settings = mergeSettings(mine, theirs, mode, blocks);
+            }
+            for (final Map.Entry<String, ZipEntry> e : entries.entrySet()) {
+                final String name = e.getValue().getName();
+                final File dest = destination(places, name);
+                final boolean there = ImportJournal.exists(dest);
+                if (mode == Mode.ADD && (blocks.skips(e.getKey()) || there && !blocks.enters(e.getKey()))) {
+                    w.kept++;
                     continue;
                 }
-                if (g == Group.ADVENTURE_SAVES) {
-                    clear(places.adventure);
-                } else {
-                    for (final String p : g.paths) {
-                        if (p.endsWith("/")) {
-                            clear(new File(places.root, p));
-                        }
+                w.files.put(name, dest);
+                // Si es un resto, el diario lo tiene que devolver, y no borrar.
+                if (mode == Mode.ADD && !there) {
+                    created.add(dest);
+                }
+            }
+            for (final File f : blocks.leftovers()) {
+                refuseAside(f);
+                replaced.add(f);
+            }
+        }
+        for (final Group g : w.groups) {
+            for (final File f : where(places, g)) {
+                refuseAside(f);
+                if (mode == Mode.REPLACE || g == Group.SETTINGS) {
+                    replaced.add(f);
+                }
+            }
+        }
+        w.journal = ImportJournal.of(places.root, zip, created, replaced);
+        return w;
+    }
+
+    /** Con algo ya apartado al lado, no: sin diario no se sabe de que es, y puede ser lo unico que quede. */
+    private static void refuseAside(final File f) throws IOException {
+        if (ImportJournal.exists(ImportJournal.aside(f))) {
+            throw new Refused("interrupted: " + ImportJournal.aside(f));
+        }
+    }
+
+    /** Donde guarda este dispositivo un grupo: lo que Reemplazar sustituye entero. */
+    private static List<File> where(final Places places, final Group g) {
+        final List<File> out = new ArrayList<>();
+        if (g == Group.ADVENTURE_SAVES) {
+            out.add(places.adventure);
+        }
+        for (final String p : g.paths) {
+            out.add(new File(places.root, p));
+        }
+        if (g == Group.SETTINGS) {
+            out.add(settingsBackup(places.root));
+        }
+        return out;
+    }
+
+    /** O queda todo hecho y en el disco, o lanza y queda todo como estaba. */
+    private static void apply(final Places places, final File zip, final Mode mode, final Work w,
+                              final Probe probe) throws IOException {
+        try {
+            w.journal.start(probe);
+            w.journal.setAside(probe);
+            if (w.settings != null) {
+                // En la copia tambien: con la de antes, unos ajustes que se rompieran
+                // en la primera sesion volverian a la run y los drafts de antes.
+                for (final File f : where(places, Group.SETTINGS)) {
+                    f.getParentFile().mkdirs();
+                    probe.at("settings " + f);
+                    SafeFiles.store(w.settings, f, "Neo Forge");
+                }
+                w.written++;
+            }
+            unpack(zip, mode, w, probe);
+            if (mode == Mode.REPLACE) {
+                for (final Group g : w.groups) {
+                    for (final File f : where(places, g)) {
+                        keepOwn(ImportJournal.aside(f), f, g == Group.ADVENTURE_SAVES ? ADVENTURE : "", probe);
                     }
                 }
             }
+            w.journal.done(probe);
+        } catch (final IOException | RuntimeException e) {
+            w.journal.undo(probe);
+            throw e;
         }
-        try (ZipFile z = new ZipFile(zip)) {
-            final java.util.Enumeration<? extends ZipEntry> all = z.entries();
-            while (all.hasMoreElements()) {
-                final ZipEntry e = all.nextElement();
-                if (e.isDirectory() || MANIFEST.equals(e.getName())) {
-                    continue;
-                }
-                final File dest = destination(places, e.getName());
+    }
+
+    private static void unpack(final File zip, final Mode mode, final Work w, final Probe probe) throws IOException {
+        try (ImportZip z = new ImportZip(zip, probe.maxEntries, probe.maxBytes)) {
+            for (final ZipEntry e : z.entries()) {
+                final File dest = w.files.get(e.getName());
                 if (dest == null) {
                     continue;
                 }
-                if (e.getName().equals(DATA + Group.SETTINGS.paths.get(0))) {
-                    mergeSettings(z, e, dest, mode);
-                    n[0]++;
+                // Otra vez: en Windows "Elfos.dck" y "elfos.dck" son el mismo.
+                if (mode == Mode.ADD && ImportJournal.exists(dest)) {
+                    w.kept++;
                     continue;
                 }
-                if (mode == Mode.ADD && dest.exists()) {
-                    n[1]++;
-                    continue;
+                try (InputStream in = z.open(e)) {
+                    write(in, dest);
                 }
-                dest.getParentFile().mkdirs();
-                try (InputStream in = z.getInputStream(e);
-                     OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
-                    copy(in, out);
-                }
-                n[0]++;
+                w.written++;
+                probe.at("written " + e.getName());
             }
         }
-        return n;
+    }
+
+    /** Al volver esta en el disco: lo que sustituye se borra fiandose de eso. */
+    private static void write(final InputStream in, final File dest) throws IOException {
+        dest.getParentFile().mkdirs();
+        try (FileOutputStream out = new FileOutputStream(dest)) {
+            copy(in, out);
+            out.getFD().sync();
+        }
+    }
+
+    /**
+     * Lo que es de este equipo y no va en ninguna copia sigue donde estaba: la
+     * configuracion de la Aventura y lo que el juego aparto por ilegible.
+     */
+    private static void keepOwn(final File old, final File now, final String prefix, final Probe probe)
+            throws IOException {
+        final File[] kids = ImportJournal.isFolder(old) ? old.listFiles() : null;
+        if (kids == null) {
+            return;
+        }
+        for (final File k : kids) {
+            final File dest = new File(now, k.getName());
+            if (ImportJournal.isFolder(k)) {
+                keepOwn(k, dest, prefix + k.getName() + "/", probe);
+            } else if ((setAside(k.getName()) || deviceOnly(prefix + k.getName())) && !ImportJournal.exists(dest)) {
+                probe.at("own " + dest);
+                try (InputStream in = new FileInputStream(k)) {
+                    write(in, dest);
+                }
+            }
+        }
     }
 
     /**
      * Donde va una entrada del zip, o {@code null} si no es de un grupo
-     * conocido o se sale de su carpeta ("zip slip": {@code ../../algo}).
+     * conocido o se sale de su carpeta ("zip slip": {@code ../../algo}, ver
+     * {@link #normal}). Sin seguir enlaces: si el jugador tiene su carpeta de
+     * mazos enlazada a otro sitio, es ahi donde los quiere.
      */
-    static File destination(final Places places, final String name) throws IOException {
-        final String n = name.replace('\\', '/');
-        final File base;
-        final String rel;
-        if (n.startsWith(ADVENTURE)) {
-            base = places.adventure;
-            rel = n.substring(ADVENTURE.length());
-        } else if (n.startsWith(DATA)) {
-            rel = n.substring(DATA.length());
-            if (!inAnyGroup(rel)) {
-                return null;
-            }
-            base = places.root;
-        } else {
+    static File destination(final Places places, final String name) {
+        final String n = normal(name);
+        final Group g = groupOf(name);
+        if (g == null || !wanted(n.substring(n.lastIndexOf('/') + 1)) || deviceOnly(n)) {
             return null;
         }
-        if (rel.isEmpty() || !wanted(rel.substring(rel.lastIndexOf('/') + 1)) || deviceOnly(n)) {
-            return null;
-        }
-        final File dest = new File(base, rel).getCanonicalFile();
-        final String root = base.getCanonicalPath() + File.separator;
-        return dest.getPath().startsWith(root) ? dest : null;
+        final File base = g == Group.ADVENTURE_SAVES ? places.adventure : places.root;
+        return new File(base, n.substring(n.indexOf('/') + 1)).getAbsoluteFile();
     }
 
-    private static boolean inAnyGroup(final String rel) {
+    /** De que grupo es una entrada del zip, o {@code null} si de ninguno. */
+    private static Group groupOf(final String name) {
+        final String n = normal(name);
+        if (n == null) {
+            return null;
+        }
+        if (n.startsWith(ADVENTURE)) {
+            return Group.ADVENTURE_SAVES;
+        }
         for (final Group g : Group.values()) {
             for (final String p : g.paths) {
-                if (p.endsWith("/") ? rel.startsWith(p) : rel.equals(p)) {
-                    return true;
+                if (p.endsWith("/") ? n.startsWith(DATA + p) : n.equals(DATA + p)) {
+                    return g;
                 }
             }
         }
-        return false;
+        return null;
+    }
+
+    /**
+     * El nombre de una entrada con "/", o {@code null} si es una ruta absoluta,
+     * con letra de unidad o con algun ".." por el medio. Va ANTES de mirar el
+     * grupo: "neo/avatars/../otra-cosa" empieza como uno y no lo es.
+     */
+    static String normal(final String name) {
+        final String n = name.replace('\\', '/');
+        for (final String part : n.split("/", -1)) {
+            // Windows quita los puntos y los espacios del final: ".. " tambien sube.
+            if (part.replace('.', ' ').trim().isEmpty()) {
+                return null;
+            }
+        }
+        // Solo al principio de la ruta: un Mac guarda con ":" la barra de una
+        // carpeta que se llame "U/R", y esos mazos no se pueden perder.
+        final String path = n.substring(n.indexOf('/') + 1);
+        return drive(n) || drive(path) ? null : n;
+    }
+
+    private static boolean drive(final String path) {
+        return path.length() > 1 && path.charAt(1) == ':' && Character.isLetter(path.charAt(0));
     }
 
     /**
@@ -512,54 +775,42 @@ public final class NeoBackup {
      * tienes; con REPLACE, todas. Las del dispositivo ({@link #DEVICE_KEYS})
      * no entran NUNCA: con ADD tambien, porque un movil que no tenia "language"
      * (usaba el del sistema) se quedaba con el idioma del PC (probado en el
-     * emulador, 30-09-2026).
+     * emulador, 30-09-2026). Las de una partida (una run, un draft, una
+     * temporada), todas o ninguna: {@link ImportBlocks}.
      */
-    static void mergeSettings(final ZipFile z, final ZipEntry e, final File dest, final Mode mode)
-            throws IOException {
-        final Properties incoming = new Properties();
-        try (Reader r = new InputStreamReader(z.getInputStream(e), StandardCharsets.UTF_8)) {
-            incoming.load(r);
-        }
-        final Properties mine = new Properties();
-        if (dest.isFile()) {
-            try (Reader r = new InputStreamReader(new FileInputStream(dest), StandardCharsets.UTF_8)) {
-                mine.load(r);
+    private static Properties mergeSettings(final Properties mine, final Properties theirs, final Mode mode,
+                                            final ImportBlocks blocks) {
+        final Properties merged = new Properties();
+        merged.putAll(mine);
+        for (final String k : theirs.stringPropertyNames()) {
+            if (!DEVICE_KEYS.contains(k) && !ImportBlocks.owns(k)
+                    && (mode == Mode.REPLACE || merged.getProperty(k) == null)) {
+                merged.setProperty(k, theirs.getProperty(k));
             }
         }
-        final Map<String, String> merged = new LinkedHashMap<>();
-        for (final String k : mine.stringPropertyNames()) {
-            merged.put(k, mine.getProperty(k));
+        blocks.merge(merged);
+        return merged;
+    }
+
+    /** Los del jugador, leidos como al arrancar: si falta el fichero, los de la copia. */
+    private static Properties currentSettings(final File root) throws IOException {
+        final File main = new File(root, Group.SETTINGS.paths.get(0));
+        final File from = ImportJournal.exists(main) ? main : settingsBackup(root);
+        if (!ImportJournal.exists(from)) {
+            return new Properties();
         }
-        for (final String k : incoming.stringPropertyNames()) {
-            final boolean have = merged.containsKey(k);
-            if (DEVICE_KEYS.contains(k)) {
-                continue;
-            }
-            if (mode == Mode.REPLACE || !have) {
-                merged.put(k, incoming.getProperty(k));
-            }
-        }
-        final Properties out = new Properties();
-        for (final Map.Entry<String, String> x : merged.entrySet()) {
-            out.setProperty(x.getKey(), x.getValue());
-        }
-        dest.getParentFile().mkdirs();
-        try (Writer w = new OutputStreamWriter(new FileOutputStream(dest), StandardCharsets.UTF_8)) {
-            out.store(w, "Neo Forge");
+        try {
+            return SafeFiles.load(from);
+        } catch (final IOException e) {
+            // Fundir sobre unos vacios perderia los suyos. El juego los recupera el solo
+            // al abrir, y entonces se puede volver a importar.
+            throw new Refused("unreadable: " + from);
         }
     }
 
-    private static void clear(final File dir) {
-        final File[] kids = dir == null ? null : dir.listFiles();
-        if (kids == null) {
-            return;
-        }
-        for (final File k : kids) {
-            if (k.isDirectory()) {
-                clear(k);
-            }
-            k.delete();
-        }
+    /** La copia que guarda NeoSettings al lado. */
+    private static File settingsBackup(final File root) {
+        return new File(root, Group.SETTINGS.paths.get(0) + ".bak");
     }
 
     private static void pruneBackups(final File dir, final int keep) {
@@ -573,7 +824,7 @@ public final class NeoBackup {
         }
     }
 
-    private static void copy(final InputStream in, final OutputStream out) throws IOException {
+    static void copy(final InputStream in, final OutputStream out) throws IOException {
         final byte[] buf = new byte[64 * 1024];
         int n;
         while ((n = in.read(buf)) > 0) {
@@ -584,6 +835,7 @@ public final class NeoBackup {
     /** Los grupos que se ensenyan al importar, en orden. */
     public static List<Group> shownGroups() {
         return new ArrayList<>(Arrays.asList(Group.DECKS, Group.QUEST, Group.ADVENTURE_SAVES,
-                Group.ACHIEVEMENTS, Group.PUZZLES, Group.TOURNAMENT, Group.LOOK, Group.SETTINGS, Group.MUSIC));
+                Group.ACHIEVEMENTS, Group.PUZZLES, Group.TOURNAMENT, Group.LOOK, Group.ROGUE, Group.CUBES,
+                Group.AI_PROFILES, Group.SETTINGS, Group.MUSIC));
     }
 }
