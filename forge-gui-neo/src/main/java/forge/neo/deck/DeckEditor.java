@@ -3815,7 +3815,7 @@ public final class DeckEditor {
             // "Atraxa" -> "atraxa": en Windows los dos nombres son EL MISMO
             // fichero, asi que borrar el viejo se ha llevado el nuevo que se
             // acababa de escribir. Se vuelve a escribir.
-            if (sameFile(savedAs, now)) {
+            if (DeckNames.sameFile(savedAs, now)) {
                 format.storage().add(new Deck(deck, now));
             }
         }
@@ -3838,18 +3838,13 @@ public final class DeckEditor {
      * @return false si el nombre esta vacio o ya es de otro mazo
      */
     public boolean saveAsCopy(final String name) {
-        if (name == null || name.isBlank() || format.storage().contains(name.trim())) {
+        if (name == null || name.isBlank() || DeckNames.taken(format.storage(), name.trim(), null)) {
             return false;
         }
         deck.setName(name.trim());
         savedAs = null;
         save();
         return true;
-    }
-
-    /** Si dos nombres de mazo acaban en el mismo fichero (Windows no distingue mayusculas). */
-    private static boolean sameFile(final String a, final String b) {
-        return new Deck(a).getBestFileName().equalsIgnoreCase(new Deck(b).getBestFileName());
     }
 
     /**
@@ -3877,7 +3872,7 @@ public final class DeckEditor {
     public String copyName() {
         final String base = deck.getName() == null ? "" : deck.getName().replaceAll(" \\(\\d+\\)$", "");
         int n = 2;
-        while (format.storage().contains(base + " (" + n + ")")) {
+        while (DeckNames.taken(format.storage(), base + " (" + n + ")", null)) {
             n++;
         }
         return base + " (" + n + ")";
@@ -3896,7 +3891,8 @@ public final class DeckEditor {
      * nada.
      */
     public boolean wouldOverwriteAnother(final String name) {
-        return name != null && !name.equals(savedAs) && nameExists(name);
+        return name != null && !name.equals(savedAs)
+                && DeckNames.taken(format.storage(), name, savedAs);
     }
 
     /**
@@ -3917,7 +3913,7 @@ public final class DeckEditor {
 
     /** Si ya existe un mazo guardado con ese nombre en este formato. */
     public boolean nameExists(final String name) {
-        return format.storage().contains(name);
+        return name != null && DeckNames.taken(format.storage(), name, null);
     }
 
     public void delete() {

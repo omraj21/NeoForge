@@ -62,6 +62,9 @@ public final class DeckRulesCheck {
         copyKeepsArtAndFoil();
         updateFromLinkTakesItsName();
         collectionsKeepDecksApart();
+        newNamesDoNotOverwriteAnotherDeck();
+        failedRenamesKeepTheDeck();
+        failedMovesKeepTheDeck();
         otherFormatsFilterThePool();
         oldSchool();
         generatesADeckForTheCommander();
@@ -1558,6 +1561,248 @@ public final class DeckRulesCheck {
                 !DeckCollections.list(format).contains(col) && !DeckCollections.list(format).contains(col2)
                         && !format.storage().contains(a) && !format.storage().contains(b)
                         && !format.storage().contains(b + " (2)"));
+    }
+
+    /**
+     * <b>Un nombre nuevo no pisa otro mazo</b> ({@link DeckNames}). El fichero es
+     * el nombre sin algunos signos: "Aggro?" y "Aggro" son los dos
+     * {@code Aggro.dck}, y en Windows "AGGRO" tambien. Se mira el DISCO y no
+     * solo el almacen, que seguia ensenyando un mazo cuyo fichero ya no estaba.
+     */
+    private static void newNamesDoNotOverwriteAnotherDeck() {
+        final NeoFormat format = NeoFormat.ESTANDAR;
+        final String col = "__neocheck-nombres__";
+        final forge.util.storage.IStorage<Deck> store = testCollection(format, col);
+        final java.io.File dir = new java.io.File(store.getFullPath());
+        store.add(smallDeck("Aggro", "Mountain", 20));
+        store.add(smallDeck("Control", "Island", 25));
+        final byte[] aggro = bytesOf(dir, "Aggro.dck");
+        final byte[] control = bytesOf(dir, "Control.dck");
+        final java.util.function.BooleanSupplier untouched = () ->
+                filesIn(dir).equals(List.of("Aggro.dck", "Control.dck"))
+                        && java.util.Arrays.equals(aggro, bytesOf(dir, "Aggro.dck"))
+                        && java.util.Arrays.equals(control, bytesOf(dir, "Control.dck"))
+                        && store.contains("Aggro") && store.contains("Control");
+
+        for (final String to : new String[] {"Aggro?", "AGGRO"}) {
+            check("Nombres: renombrar \"Control\" a \"" + to + "\" se niega y los dos siguen enteros",
+                    "deck.rename.taken".equals(DeckCollections.renameDeck(format, col, store.get("Control"), to))
+                            && untouched.getAsBoolean());
+            check("Nombres: y duplicarlo con ese nombre, igual",
+                    "deck.rename.taken".equals(
+                            DeckCollections.duplicateDeck(format, col, true, store.get("Control"), to))
+                            && untouched.getAsBoolean());
+        }
+        check("Nombres: con una barra se niega y no deja una copia suelta",
+                "questPick.rename.invalid".equals(
+                        DeckCollections.renameDeck(format, col, store.get("Control"), "AC/DC"))
+                        && "questPick.rename.invalid".equals(
+                                DeckCollections.duplicateDeck(format, col, true, store.get("Control"), "AC/DC"))
+                        && untouched.getAsBoolean());
+        check("Nombres: el libre para \"Aggro?\" es \"Aggro? (2)\"",
+                "Aggro? (2)".equals(DeckNames.free(store, "Aggro?")));
+        check("Nombres: el libre es como lo guarda el motor, que cambia la barra",
+                "AC_DC".equals(DeckNames.free(store, "AC/DC")));
+
+        final DeckEditor open = DeckEditor.copyOf(new CollectionContext(format, col), store.get("Control"));
+        check("Nombres: el editor avisa con el fichero de otro, y no con el suyo en mayusculas",
+                open.wouldOverwriteAnother("Aggro?") && !open.wouldOverwriteAnother("CONTROL"));
+        check("Nombres: y no guarda una copia encima de otro",
+                !open.saveAsCopy("Aggro?") && untouched.getAsBoolean());
+
+        // "Aggro? (2)" ya es Aggro (2).dck: la copia que se propone es la siguiente.
+        store.add(smallDeck("Aggro? (2)", "Mountain", 10));
+        check("Nombres: la copia que se propone no la tiene otro",
+                "Aggro (3)".equals(DeckCollections.duplicateName(format, col, true, store.get("Aggro"))));
+        store.delete("Aggro? (2)");
+
+        // Solo las mayusculas, o solo el signo: es SU fichero, asi que se puede.
+        check("Nombres: \"Aggro\" pasa a \"aggro\" y queda un solo fichero, con sus cartas",
+                DeckCollections.renameDeck(format, col, store.get("Aggro"), "aggro") == null
+                        && filesIn(dir).equals(List.of("Control.dck", "aggro.dck"))
+                        && holds(dir, "aggro.dck", "aggro", "Mountain", 20)
+                        && store.contains("aggro") && !store.contains("Aggro"));
+        store.delete("aggro");
+        store.add(smallDeck("Aggro?", "Mountain", 20));
+        check("Nombres: \"Aggro?\" pasa a \"Aggro\", igual",
+                DeckCollections.renameDeck(format, col, store.get("Aggro?"), "Aggro") == null
+                        && filesIn(dir).equals(List.of("Aggro.dck", "Control.dck"))
+                        && holds(dir, "Aggro.dck", "Aggro", "Mountain", 20)
+                        && store.contains("Aggro") && !store.contains("Aggro?"));
+        check("Nombres: la prueba no deja nada detras", dropTestCollection(format, col));
+    }
+
+    /**
+     * <b>El mazo de antes no se borra hasta haber leido el nuevo del disco.</b> El
+     * almacen del motor apunta el mazo ANTES de escribirlo, y con el disco lleno
+     * escribe un trozo sin avisar. Aqui se corta el fichero, y se pone una
+     * CARPETA con el nombre del nuevo para que no se pueda escribir: el original
+     * tiene que seguir, en la lista y en el disco.
+     */
+    private static void failedRenamesKeepTheDeck() {
+        final NeoFormat format = NeoFormat.ESTANDAR;
+        final String col = "__neocheck-escribir__";
+        final forge.util.storage.IStorage<Deck> store = testCollection(format, col);
+        final java.io.File dir = new java.io.File(store.getFullPath());
+        final Deck control = smallDeck("Control", "Island", 25);
+        store.add(control);
+        final java.io.File file = new java.io.File(dir, "Control.dck");
+        final byte[] whole = bytesOf(dir, "Control.dck");
+
+        check("Escribir: un mazo recien guardado esta entero", DeckNames.written(file, control));
+        String believed = "";
+        try {
+            for (int n = 0; n < whole.length; n++) {
+                java.nio.file.Files.write(file.toPath(), java.util.Arrays.copyOf(whole, n));
+                if (DeckNames.written(file, control)) {
+                    believed += " " + n;
+                }
+            }
+            java.nio.file.Files.write(file.toPath(), whole);
+        } catch (final java.io.IOException e) {
+            believed = " " + e;
+        }
+        check("Escribir: cortado por donde sea (vacio, a la mitad, sin la ultima linea), no" + believed,
+                believed.isEmpty());
+
+        final java.util.function.BooleanSupplier untouched = () ->
+                filesIn(dir).equals(List.of("Control.dck"))
+                        && java.util.Arrays.equals(whole, bytesOf(dir, "Control.dck"))
+                        && store.get("Control") == control && store.size() == 1;
+        final java.io.File wall = new java.io.File(dir, "Control2.dck");
+        check("Escribir: si el nuevo no se puede escribir, renombrar lo dice y el de antes sigue",
+                wall.mkdir()
+                        && "home.collection.error.save".equals(
+                                DeckCollections.renameDeck(format, col, store.get("Control"), "Control2"))
+                        && untouched.getAsBoolean());
+        // El intento se lleva por delante la carpeta vacia: se vuelve a poner.
+        check("Escribir: y duplicar, lo mismo",
+                wall.mkdir()
+                        && "home.collection.error.save".equals(
+                                DeckCollections.duplicateDeck(format, col, true, store.get("Control"), "Control2"))
+                        && untouched.getAsBoolean());
+        // Este nombre se escribe sin error, pero al leerlo ya no es el mismo.
+        check("Escribir: si lo que se lee no es lo que se ha guardado, el de antes sigue",
+                "home.collection.error.save".equals(
+                        DeckCollections.renameDeck(format, col, store.get("Control"), "Con\ntrol"))
+                        && untouched.getAsBoolean());
+        // Donde "control" y "Control" son el mismo fichero (Windows, macOS), esta
+        // carpeta no se puede crear y no hay nada que probar.
+        if (new java.io.File(dir, "control.dck").mkdir()) {
+            check("Escribir: si falla al cambiar solo las mayusculas, vuelve el de antes",
+                    "home.collection.error.save".equals(
+                            DeckCollections.renameDeck(format, col, store.get("Control"), "control"))
+                            && untouched.getAsBoolean());
+        }
+
+        check("Escribir: y si se puede, renombrar deja solo el nuevo",
+                DeckCollections.renameDeck(format, col, store.get("Control"), "Control2") == null
+                        && filesIn(dir).equals(List.of("Control2.dck"))
+                        && holds(dir, "Control2.dck", "Control2", "Island", 25));
+        check("Escribir: y duplicar deja los dos",
+                DeckCollections.duplicateDeck(format, col, true, store.get("Control2"), "Control") == null
+                        && filesIn(dir).equals(List.of("Control.dck", "Control2.dck"))
+                        && holds(dir, "Control.dck", "Control", "Island", 25)
+                        && holds(dir, "Control2.dck", "Control2", "Island", 25));
+        check("Escribir: la prueba no deja nada detras", dropTestCollection(format, col));
+    }
+
+    /**
+     * <b>Mover un mazo, o borrar su coleccion, tampoco lo pierde</b> si el nuevo no
+     * se puede escribir: otra vez una CARPETA donde iria el fichero. Al borrar la
+     * coleccion van por orden de nombre, y aqui falla el segundo de tres.
+     */
+    private static void failedMovesKeepTheDeck() {
+        final NeoFormat format = NeoFormat.ESTANDAR;
+        final String col = "__neocheck-mover__";
+        final String col2 = "__neocheck-mover-b__";
+        final String[] names = {"__neocheck-mover-1__", "__neocheck-mover-2__", "__neocheck-mover-3__"};
+        final forge.util.storage.IStorage<Deck> mine = format.storage();
+        final java.io.File mineDir = new java.io.File(mine.getFullPath());
+        final forge.util.storage.IStorage<Deck> store = testCollection(format, col);
+        final java.io.File dir = new java.io.File(store.getFullPath());
+        final java.io.File dir2 = new java.io.File(testCollection(format, col2).getFullPath());
+        final byte[][] whole = new byte[names.length][];
+        for (int i = 0; i < names.length; i++) {
+            if (mine.contains(names[i])) {
+                mine.delete(names[i]);
+            }
+            store.add(smallDeck(names[i], "Island", 21 + i));
+            whole[i] = bytesOf(dir, names[i] + ".dck");
+        }
+
+        check("Mover: si no se puede escribir en la otra coleccion lo dice, y el mazo sigue en la suya",
+                new java.io.File(dir2, names[1] + ".dck").mkdir()
+                        && "home.collection.error.move".equals(
+                                DeckCollections.move(format, store.get(names[1]), col, true, col2))
+                        && store.contains(names[1]) && filesIn(dir).size() == 3
+                        && java.util.Arrays.equals(whole[1], bytesOf(dir, names[1] + ".dck"))
+                        && !DeckCollections.storage(format, col2).contains(names[1]) && filesIn(dir2).isEmpty());
+
+        check("Mover: al borrar la coleccion, el que no se puede escribir se queda en ella, y el siguiente tambien",
+                new java.io.File(mineDir, names[1] + ".dck").mkdir()
+                        && DeckCollections.delete(format, col) == -1
+                        && filesIn(dir).equals(List.of(names[1] + ".dck", names[2] + ".dck"))
+                        && java.util.Arrays.equals(whole[1], bytesOf(dir, names[1] + ".dck"))
+                        && java.util.Arrays.equals(whole[2], bytesOf(dir, names[2] + ".dck"))
+                        && store.contains(names[1]) && store.contains(names[2]) && !mine.contains(names[1]));
+        check("Mover: y el que ya habia vuelto a Mis mazos se queda alli",
+                mine.contains(names[0]) && !store.contains(names[0])
+                        && java.util.Arrays.equals(whole[0], bytesOf(mineDir, names[0] + ".dck")));
+        check("Mover: al borrarla otra vez, ya sin nada en medio, vuelven los otros dos",
+                DeckCollections.delete(format, col) == 2 && !dir.exists()
+                        && java.util.Arrays.equals(whole[1], bytesOf(mineDir, names[1] + ".dck"))
+                        && java.util.Arrays.equals(whole[2], bytesOf(mineDir, names[2] + ".dck")));
+
+        for (final String n : names) {
+            mine.delete(n);
+        }
+        check("Mover: la prueba no deja nada detras", dropTestCollection(format, col2)
+                && filesIn(mineDir).stream().noneMatch(f -> f.startsWith("__neocheck-mover")));
+    }
+
+    /** Una coleccion vacia: dentro se prueba con nombres corrientes sin tocar los mazos de nadie. */
+    private static forge.util.storage.IStorage<Deck> testCollection(final NeoFormat format, final String col) {
+        dropTestCollection(format, col);
+        DeckCollections.create(format, col);
+        return DeckCollections.storage(format, col);
+    }
+
+    /** Se vacia antes de borrarla: con mazos dentro, los devolveria a "Mis mazos". */
+    private static boolean dropTestCollection(final NeoFormat format, final String col) {
+        for (final Deck d : DeckCollections.decks(format, col)) {
+            DeckCollections.storage(format, col).delete(d.getName());
+        }
+        return DeckCollections.delete(format, col) == 0;
+    }
+
+    private static Deck smallDeck(final String name, final String land, final int lands) {
+        final Deck d = new Deck(name);
+        d.getMain().add(card(land), lands);
+        d.getOrCreate(DeckSection.Sideboard).add(card("Goblin Guide"), 2);
+        return d;
+    }
+
+    /** Todo lo que hay de verdad en la carpeta, no solo los {@code .dck}. */
+    private static List<String> filesIn(final java.io.File dir) {
+        final List<String> out = new ArrayList<>(List.of(dir.list()));
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    private static byte[] bytesOf(final java.io.File dir, final String name) {
+        try {
+            return java.nio.file.Files.readAllBytes(new java.io.File(dir, name).toPath());
+        } catch (final java.io.IOException e) {
+            return new byte[0];
+        }
+    }
+
+    /** Si ese fichero, leido del disco, es el mazo con ese nombre y esas tierras. */
+    private static boolean holds(final java.io.File dir, final String file, final String name,
+                                 final String land, final int lands) {
+        final Deck d = forge.deck.io.DeckSerializer.fromFile(new java.io.File(dir, file));
+        return d != null && name.equals(d.getName()) && d.getMain().countByName(land) == lands;
     }
 
     /**

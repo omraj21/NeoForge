@@ -252,6 +252,10 @@ public class QuestSetupScreen extends BorderPane {
             }
             final String n = name.getText() == null || name.getText().isBlank()
                     ? suggestName() : name.getText().trim();
+            if (nameRefused(n)) {
+                return;
+            }
+            syncChosen(); // el aviso de un intento anterior ya no vale
             if (fromColours && modalidad == NeoQuest.Modalidad.COMMANDER) {
                 // Un comandante de esos colores, sorteado aqui como el "al
                 // azar" de la otra pestanya: el que llama recibe un comandante.
@@ -789,6 +793,21 @@ public class QuestSetupScreen extends BorderPane {
         chosen.setText(NeoText.get("questNew.buildFailed"));
     }
 
+    /**
+     * Si la Quest no se puede llamar asi ({@link NeoQuest#nameProblem}): lo dice
+     * en el pie, deja tocar la pantalla para cambiarlo y devuelve true. Hay que
+     * mirarlo antes de {@code NeoQuest.start}, que borra la que ya se llame asi.
+     */
+    public boolean nameRefused(final String name) {
+        final String problem = NeoQuest.nameProblem(name, null);
+        if (problem == null) {
+            return false;
+        }
+        setBuilding(false);
+        chosen.setText(NeoText.get(problem));
+        return true;
+    }
+
     /** Lo que se ha elegido, por escrito en el pie: el cerco no se ve si pasas de pagina. */
     private void syncChosen() {
         if (fromColours) {
@@ -1063,10 +1082,9 @@ public class QuestSetupScreen extends BorderPane {
             javafx.css.PseudoClass.getPseudoClass("picked");
 
     private static String suggestName() {
-        final List<String> taken = NeoQuest.saves();
         for (int i = 1; i < 500; i++) {
             final String candidate = NeoText.get("questNew.defaultName") + " " + i;
-            if (!taken.contains(candidate)) {
+            if (NeoQuest.nameProblem(candidate, null) == null) {
                 return candidate;
             }
         }

@@ -91,6 +91,9 @@ final class NeoAppQuest {
                 final boolean rivalSets = setup.isRivalSets();
                 final boolean classic = setup.isClassicRivals();
                 if (commander == null && starter != null) {
+                    if (setup.nameRefused(name)) {
+                        return;
+                    }
                     forge.neo.quest.NeoQuest.start(name, modalidad, dificultad, starter, world, pool);
                     forge.neo.quest.QuestLowLife.set(name, lowLife);
                     forge.neo.quest.QuestRivalSets.set(name, rivalSets);
@@ -118,6 +121,10 @@ final class NeoAppQuest {
                         }
                         if (deck == null) {
                             from.buildFailed();
+                            return;
+                        }
+                        // Se mira otra vez: montar el mazo tarda, y puede haber otra ya.
+                        if (from.nameRefused(name)) {
                             return;
                         }
                         forge.neo.quest.NeoQuest.start(name, modalidad, dificultad, deck, world, pool);

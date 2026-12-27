@@ -984,7 +984,11 @@ public final class NeoQuestShop {
         final Before before = Before.now();
         final List<PaperCard> cards = precon.getDeck() == null ? List.<PaperCard>of()
                 : precon.getDeck().getAllCardsInASinglePool().toFlatList();
-        NeoQuest.engine().getCards().buyPreconDeck(precon, price);
+        // Una copia con un nombre que no tengas, como en buyCommanderDeck:
+        // comprar el mismo dos veces machacaba el primero.
+        NeoQuest.engine().getCards().buyPreconDeck(new forge.item.PreconDeck(
+                new forge.deck.Deck(precon.getDeck(), freeDeckName(precon.getName())),
+                precon.getEdition(), null), price);
         // El preconstruido entra en tus mazos con su banquillo puesto, y en la
         // aventura eso deja el mazo injugable sin ensenyar por que: ver
         // NeoQuest.dropSideboards(). Las cartas ya estan en tu coleccion.

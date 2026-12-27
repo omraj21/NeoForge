@@ -1,10 +1,12 @@
 package forge.neo.deck;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import forge.deck.Deck;
@@ -192,7 +194,8 @@ public final class DeckCollections {
      * <p>Lo que se quita es la carpeta, no lo que hay dentro. Si en "Mis mazos"
      * ya hay uno con el mismo nombre, el que vuelve se trae un " (2)" detras
      * en vez de pisarlo. Devuelve cuantos mazos se han movido, o -1 si algo ha
-     * fallado (y entonces la carpeta se queda donde estaba).
+     * fallado (y entonces la carpeta se queda donde estaba, con el mazo que ha
+     * fallado y los que iban detras).
      */
     public static synchronized int delete(final NeoFormat format, final String name) {
         final IStorage<Deck> from = storage(format, name);
@@ -202,9 +205,7 @@ public final class DeckCollections {
         final IStorage<Deck> to = format.storage();
         int moved = 0;
         for (final Deck d : new ArrayList<>(decks(format, name))) {
-            final Deck copy = new Deck(d, freeName(to, d.getName()));
-            to.add(copy);
-            if (!to.contains(copy.getName())) {
+            if (!addNew(to, new Deck(d, DeckNames.free(to, d.getName())))) {
                 return -1;
             }
             from.delete(d.getName());
@@ -239,6 +240,11 @@ public final class DeckCollections {
      * marca de bracket va por nombre: se lleva al nuevo. Si el nombre ya es de
      * otro mazo, NO se pisa. Lo usan el PC ({@code HomeScreen}) y Android.
      *
+     * <p>El viejo no se borra hasta haber leido del disco el nuevo, y "otro
+     * mazo" es el que da el mismo FICHERO ({@link DeckNames}). Con "zz: A" ->
+     * "zz A" decia que si y no quedaba ninguno: el fichero que borraba al final
+     * era el que acababa de escribir (26-12-2026).
+     *
      * @return null si ha ido bien (o no habia nada que hacer), o la clave de
      *         {@code NeoText} del problema, con el nombre nuevo de argumento
      */
@@ -252,16 +258,27 @@ public final class DeckCollections {
         if (store == null) {
             return "home.collection.error.disk";
         }
-        if (store.contains(to)) {
+        final String from = deck.getName();
+        if (DeckNames.taken(store, to, from)) {
             return "deck.rename.taken";
         }
-        final String from = deck.getName();
-        final Integer bracket = DeckBracket.marked(format, from);
-        store.add(new Deck(deck, to));
-        if (!store.contains(to)) {
-            return "home.collection.error.disk";
+        final Deck renamed = new Deck(deck, to);
+        // El motor guarda "AC/DC" como "AC_DC", y quien llama lo busca por el
+        // nombre que ha pedido. Se dice que no, como siempre, pero antes de
+        // escribir: se quedaba una copia "AC_DC" suelta.
+        if (!renamed.getName().equals(to)) {
+            return "questPick.rename.invalid";
         }
-        store.delete(from);
+        final Integer bracket = DeckBracket.marked(format, from);
+        if (DeckNames.sameFile(from, to)) {
+            if (!rewrite(store, deck, renamed)) {
+                return "home.collection.error.save";
+            }
+        } else if (addNew(store, renamed)) {
+            store.delete(from);
+        } else {
+            return "home.collection.error.save";
+        }
         if (bracket != null) {
             DeckBracket.mark(format, from, null);
             DeckBracket.mark(format, to, bracket);
@@ -290,12 +307,16 @@ public final class DeckCollections {
         if (store == null) {
             return "home.collection.error.disk";
         }
-        if (store.contains(to)) {
+        if (DeckNames.taken(store, to, null)) {
             return "deck.rename.taken";
         }
-        store.add(new Deck(deck, to));
-        if (!store.contains(to)) {
-            return "home.collection.error.disk";
+        final Deck copy = new Deck(deck, to);
+        // Lo de "AC/DC", como en renameDeck.
+        if (!copy.getName().equals(to)) {
+            return "questPick.rename.invalid";
+        }
+        if (!addNew(store, copy)) {
+            return "home.collection.error.save";
         }
         final Integer bracket = DeckBracket.marked(format, deck.getName());
         if (bracket != null) {
@@ -314,10 +335,85 @@ public final class DeckCollections {
         }
         // Si ya es una copia ("X (3)"), la siguiente parte de "X", no de "X (3) (2)".
         final String root = base.replaceFirst("\\s\\(\\d+\\)$", "");
-        if (!store.contains(root + " (2)")) {
+        if (!DeckNames.taken(store, root + " (2)", null)) {
             return root + " (2)";
         }
-        return freeName(store, root);
+        return DeckNames.free(store, root);
+    }
+
+    /**
+     * Guarda un mazo nuevo. Si no queda entero en el disco, lo quita y devuelve
+     * false: solo con un true se puede borrar el de antes. Mover un mazo o borrar
+     * su coleccion se fiaban de {@code contains}, y con el disco lleno lo perdian
+     * (26-12-2026).
+     */
+    private static boolean addNew(final IStorage<Deck> store, final Deck deck) {
+        if (write(store, deck)) {
+            return true;
+        }
+        store.delete(deck.getName());
+        return false;
+    }
+
+    /**
+     * Cambia el nombre de un mazo que se queda en SU MISMO fichero ("Aggro" ->
+     * "aggro", "Aggro?" -> "Aggro"). Aqui no se puede escribir el nuevo antes de
+     * quitar el viejo, asi que primero se guarda una copia al lado
+     * ({@code .dck.antes}: el almacen solo lista los {@code .dck}). Si el nuevo
+     * no queda entero, todo vuelve a como estaba y devuelve false.
+     */
+    private static boolean rewrite(final IStorage<Deck> store, final Deck deck, final Deck renamed) {
+        final File file = fileOf(store, deck);
+        final File before = new File(file.getPath() + ".antes");
+        // Un .dck puesto a mano puede no llamarse como su mazo: ese ni se toca.
+        final boolean onDisk = file.isFile();
+        if (onDisk) {
+            try {
+                Files.copy(file.toPath(), before.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (final IOException e) {
+                System.err.println("[neo] sin copia de " + file.getName() + " no se renombra: " + e);
+                before.delete();
+                return false;
+            }
+        }
+        final Deck original = store.get(deck.getName());
+        store.delete(deck.getName());
+        if (write(store, renamed)) {
+            if (onDisk) {
+                before.delete();
+            }
+            return true;
+        }
+        store.delete(renamed.getName());
+        try {
+            store.add(original);
+        } catch (final RuntimeException e) {
+            // Solo hacia falta para la lista: el fichero lo devuelve la copia.
+            System.err.println("[neo] no se ha podido volver a escribir " + file.getName() + ": " + e);
+        }
+        if (onDisk) {
+            try {
+                Files.move(before.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            } catch (final IOException e) {
+                System.err.println("[neo] el mazo original se ha quedado en " + before + ": " + e);
+            }
+        }
+        return false;
+    }
+
+    /** Escribe el mazo y lo vuelve a leer: true solo si esta entero en el disco. */
+    private static boolean write(final IStorage<Deck> store, final Deck deck) {
+        try {
+            store.add(deck);
+        } catch (final RuntimeException e) {
+            System.err.println("[neo] no se ha podido escribir el mazo \"" + deck.getName() + "\": " + e);
+            return false;
+        }
+        return DeckNames.written(fileOf(store, deck), deck);
+    }
+
+    private static File fileOf(final IStorage<Deck> store, final Deck deck) {
+        return new File(store.getFullPath(), deck.getBestFileName() + ".dck");
     }
 
     /**
@@ -351,29 +447,15 @@ public final class DeckCollections {
         if (dst == src) {
             return null;
         }
-        if (dst.contains(deck.getName())) {
+        if (DeckNames.taken(dst, deck.getName(), null)) {
             return "home.collection.error.taken";
         }
-        dst.add(new Deck(deck, deck.getName()));
-        if (!dst.contains(deck.getName())) {
+        if (!addNew(dst, new Deck(deck, deck.getName()))) {
             return "home.collection.error.move";
         }
         if (src != null && src.contains(deck.getName())) {
             src.delete(deck.getName());
         }
         return null;
-    }
-
-    /** Un nombre que no este cogido en ese almacen: "X", "X (2)", "X (3)"... */
-    private static String freeName(final IStorage<Deck> in, final String base) {
-        if (!in.contains(base)) {
-            return base;
-        }
-        for (int i = 2; ; i++) {
-            final String n = String.format(Locale.ROOT, "%s (%d)", base, i);
-            if (!in.contains(n)) {
-                return n;
-            }
-        }
     }
 }
