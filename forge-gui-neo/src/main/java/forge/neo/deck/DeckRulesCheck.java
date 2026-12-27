@@ -40,6 +40,7 @@ public final class DeckRulesCheck {
         houseRulesArePerDeck();
         commanderColourIdentity();
         wildColourCompanion();
+        legalityDependsOnTheDeckWithAWildColour();
         basicLandsAreUnlimited();
         constructedAllowsFour();
         sideboardCountsTowardsTheLimit();
@@ -47,6 +48,9 @@ public final class DeckRulesCheck {
         deckProblemsAreTranslated();
         changingCommanderFindsIllegalCards();
         searchIsFastEnough();
+        wideSearchIsTimed();
+        sortsGoByTheShownName();
+        sortFollowsTheLanguage();
         fineFiltersNarrow();
         rulesTextSearchFinds();
         deckStatsAddUp();
@@ -697,6 +701,31 @@ public final class DeckRulesCheck {
                 engine == null || !engine.contains("color identity"));
     }
 
+    /**
+     * Con un color a elegir (Clara) lo legal cambia al meter o quitar una carta;
+     * con Krenko, no. De eso depende que el catalogo vuelva a buscar tras cada
+     * clic o solo repinte (DeckBuilderScreen.afterDeckChange, 26-12-2026).
+     */
+    private static void legalityDependsOnTheDeckWithAWildColour() {
+        final DeckEditor krenko = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
+        krenko.setCommander(card("Krenko, Mob Boss"));
+        check("Krenko: lo legal no depende de lo que hay en el mazo", !krenko.legalityDependsOnDeck());
+
+        final DeckEditor clara = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
+        clara.setCommander(card("The Twelfth Doctor"));
+        clara.setCommander(card("Clara Oswald"));
+        check("Clara: lo legal depende de lo que hay en el mazo", clara.legalityDependsOnDeck());
+        check("Clara: sin nada en el mazo, solo lo legal ensenya una negra", legalSearchFinds(clara, "Doom Blade"));
+        clara.add(card("Llanowar Elves"), 1);
+        check("Clara: con una verde dentro, la negra deja de salir", !legalSearchFinds(clara, "Doom Blade"));
+        clara.remove(card("Llanowar Elves"), 1);
+        check("Clara: y al quitar la verde vuelve", legalSearchFinds(clara, "Doom Blade"));
+    }
+
+    private static boolean legalSearchFinds(final DeckEditor editor, final String name) {
+        return names(editor.find(name, true, null, Integer.MAX_VALUE, false).cards).contains(name);
+    }
+
     /** Las tierras basicas no tienen limite en ningun formato. */
     private static void basicLandsAreUnlimited() {
         final DeckEditor editor = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
@@ -1005,6 +1034,224 @@ public final class DeckRulesCheck {
         check("Las ediciones de UNA carta se encuentran", printings > 1);
         if (ms >= 50) {
             System.out.printf("  [AVISO] Las ediciones de UNA carta tardan %d ms (en un PC normal, menos de 50)%n", ms);
+        }
+    }
+
+    /**
+     * Lo que cuesta la busqueda ANCHA: todo Magic, sin texto y con los nombres
+     * traducidos, que es ordenar treinta y tantas mil cartas (26-12-2026).
+     *
+     * <p>Las de {@link #searchIsFastEnough} no lo ven: son legales y estrechas,
+     * y se quedan en unos cientos. Solo se ensenya: el tiempo es de la maquina.
+     */
+    private static void wideSearchIsTimed() {
+        final DeckEditor editor = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
+        inCardLanguage("es-ES", () -> {
+            editor.search("", false, null, 60);
+            long best = Long.MAX_VALUE;
+            for (int i = 0; i < 3; i++) {
+                final long t0 = System.nanoTime();
+                editor.search("", false, null, 60);
+                best = Math.min(best, System.nanoTime() - t0);
+            }
+            System.out.printf("       busqueda amplia: %d ms%n", best / 1_000_000);
+        });
+    }
+
+    /**
+     * Cada orden, con los nombres calculados AQUI y no pedidos al editor: desde
+     * el 26-12-2026 el editor los calcula una vez por busqueda, y si se le
+     * colara uno en ingles o con su tilde la carta saldria donde nadie la busca.
+     * Siempre en espanyol, y sobre una coleccion inventada, que es la unica que
+     * tiene los once ordenes (cantidad, fecha y precio incluidos).
+     */
+    private static void sortsGoByTheShownName() {
+        final List<PaperCard> pool = new java.util.ArrayList<>();
+        final java.util.Map<String, Long> dates = new java.util.HashMap<>();
+        final java.util.Map<String, Integer> counts = new java.util.HashMap<>();
+        final java.util.Map<String, Integer> prices = new java.util.HashMap<>();
+        int n = 0;
+        for (final PaperCard c : FModel.getMagicDb().getCommonCards().getUniqueCards()) {
+            if (n++ % 10 != 0) {
+                continue;
+            }
+            // Pocos valores distintos: con muchos empates es el nombre el que ordena.
+            final int i = pool.size();
+            pool.add(c);
+            prices.put(c.getName(), i % 7);
+            if (i % 4 != 0) {
+                dates.put(c.getName(), 1L + i % 5);
+            }
+            if (i % 3 != 0) {
+                counts.put(c.getName(), 1 + i % 4);
+            }
+        }
+        final AdventureLike mine = new AdventureLike(pool, dates, counts);
+        mine.prices = prices;
+        inCardLanguage("es-ES", () -> {
+            final java.util.Map<PaperCard, String> shown = new java.util.HashMap<>();
+            for (final PaperCard c : pool) {
+                shown.put(c, forge.neo.card.CardText.nameOf(c).toLowerCase(java.util.Locale.ROOT));
+            }
+            check("Ordenes: hay nombres traducidos en la lista (si no, lo demas no prueba nada)",
+                    pool.stream().anyMatch(c -> !shown.get(c).equalsIgnoreCase(c.getName())));
+            final CardIndex index = CardIndex.of(pool);
+            final DeckEditor editor = new DeckEditor(mine, new Deck("__neocheck-sorts__"));
+            for (final DeckEditor.Sort s : DeckEditor.Sort.values()) {
+                editor.setSort(s);
+                String wrong = "";
+                // "a": lo que empieza por "A" con tilde no empieza por lo buscado, y va detras.
+                for (final String q : new String[] {"", "dra", "a"}) {
+                    final java.util.Set<PaperCard> expected = new java.util.HashSet<>();
+                    for (int i = 0; i < index.size(); i++) {
+                        if (index.matches(i, q)) {
+                            expected.add(index.cardAt(i));
+                        }
+                    }
+                    for (final boolean reversed : new boolean[] {false, true}) {
+                        editor.setSortReversed(reversed);
+                        final List<PaperCard> found = editor.find(q, false, null, Integer.MAX_VALUE, false).cards;
+                        final String problem = found.size() != expected.size()
+                                || !new java.util.HashSet<>(found).equals(expected)
+                                ? "no son las mismas cartas (salen " + found.size() + " y son " + expected.size() + ")"
+                                : firstOutOfOrder(found, s, reversed, q, mine, shown);
+                        if (problem != null) {
+                            wrong += " | \"" + q + "\"" + (reversed ? " al reves: " : ": ") + problem;
+                        }
+                    }
+                }
+                check("Orden " + s + ": las mismas cartas, y a igualdad por el nombre que se ve" + wrong,
+                        wrong.isEmpty());
+            }
+        });
+    }
+
+    /** Las dos primeras vecinas que no van en su orden, o null si van todas. */
+    private static String firstOutOfOrder(final List<PaperCard> found, final DeckEditor.Sort s, final boolean reversed,
+                                          final String q, final AdventureLike mine,
+                                          final java.util.Map<PaperCard, String> shown) {
+        final boolean byName = s == DeckEditor.Sort.NAME;
+        for (int i = 1; i < found.size(); i++) {
+            final PaperCard a = found.get(i - 1);
+            final PaperCard b = found.get(i);
+            int order = byName ? Boolean.compare(!shown.get(a).startsWith(q), !shown.get(b).startsWith(q))
+                    : Boolean.compare(goesLast(s, a, mine), goesLast(s, b, mine));
+            if (order == 0) {
+                order = Long.compare(sortKey(s, a, mine), sortKey(s, b, mine));
+                order = reversed ? -order : order;
+            }
+            if (order == 0) {
+                order = org.apache.commons.lang3.StringUtils.stripAccents(shown.get(a))
+                        .compareTo(org.apache.commons.lang3.StringUtils.stripAccents(shown.get(b)));
+                order = byName && reversed ? -order : order;
+            }
+            if (order > 0) {
+                return shown.get(a) + " delante de " + shown.get(b);
+            }
+        }
+        return null;
+    }
+
+    /** Lo que no aplica a la carta en ese orden va al final, y al reves tambien. */
+    private static boolean goesLast(final DeckEditor.Sort s, final PaperCard c, final AdventureLike mine) {
+        switch (s) {
+            case COLOR:
+                return c.getRules().getColor().isColorless();
+            case POWER:
+            case TOUGHNESS:
+                return !c.getRules().getType().isCreature();
+            case COUNT:
+                return mine.owned(c) == Integer.MAX_VALUE;
+            case NEWEST:
+                return mine.acquiredAt(c) == 0;
+            default:
+                return false;
+        }
+    }
+
+    /** Lo que manda en cada orden antes que el nombre: lo pequenyo, delante. */
+    private static long sortKey(final DeckEditor.Sort s, final PaperCard c, final AdventureLike mine) {
+        final int cmc = c.getRules().getManaCost().getCMC();
+        switch (s) {
+            case COST:
+                return cmc;
+            case COLOR:
+                return (long) (c.getRules().getColor().getOrderWeight() * 100_000);
+            case TYPE:
+                final forge.card.CardType type = c.getRules().getType();
+                final boolean[] is = {type.isCreature(), type.isPlaneswalker(), type.isBattle(), type.isInstant(),
+                        type.isSorcery(), type.isArtifact(), type.isEnchantment(), !type.isLand()};
+                int rank = 0;
+                while (rank < is.length && !is[rank]) {
+                    rank++;
+                }
+                // Gleemax cuesta un millon.
+                return rank * 10_000_000L + cmc;
+            case RARITY:
+                return -List.of(forge.card.CardRarity.Common, forge.card.CardRarity.Uncommon,
+                        forge.card.CardRarity.Special, forge.card.CardRarity.Rare,
+                        forge.card.CardRarity.MythicRare).indexOf(c.getRarity());
+            case SET:
+                final forge.card.CardEdition ed = forge.StaticData.instance().getEditions().get(c.getEdition());
+                return ed == null || ed.getDate() == null ? 0 : -ed.getDate().getTime();
+            case POWER:
+                return -c.getRules().getIntPower();
+            case TOUGHNESS:
+                return -c.getRules().getIntToughness();
+            case COUNT:
+                return -mine.owned(c);
+            case PRICE:
+                return -mine.price(c);
+            case NEWEST:
+                return -mine.acquiredAt(c);
+            default:
+                return 0;
+        }
+    }
+
+    /** Al cambiar de idioma, la lista va por los nombres del nuevo: no queda guardado ninguno del de antes. */
+    private static void sortFollowsTheLanguage() {
+        final DeckEditor editor = DeckEditor.createNew(NeoFormat.COMMANDER, "prueba");
+        final List<List<PaperCard>> lists = new java.util.ArrayList<>();
+        for (final String language : new String[] {"es-ES", "en-US"}) {
+            inCardLanguage(language, () -> {
+                final List<PaperCard> found = editor.find("", false, null, Integer.MAX_VALUE, false).cards;
+                lists.add(found);
+                check("Idioma del orden (" + language + "): el catalogo, por los nombres de ese idioma",
+                        goesByName(found));
+                check("Idioma del orden (" + language + "): y los comandantes que se ofrecen, tambien",
+                        goesByName(editor.commanderCandidates("", Integer.MAX_VALUE)));
+            });
+        }
+        check("Idioma del orden: son las mismas cartas en otro orden",
+                !lists.get(0).equals(lists.get(1))
+                        && new java.util.HashSet<>(lists.get(0)).equals(new java.util.HashSet<>(lists.get(1))));
+    }
+
+    /** Si van de la A a la Z por el nombre que se ve, sin tildes (y hay alguna). */
+    private static boolean goesByName(final List<PaperCard> cards) {
+        String before = "";
+        for (final PaperCard c : cards) {
+            final String name = org.apache.commons.lang3.StringUtils.stripAccents(
+                    forge.neo.card.CardText.nameOf(c).toLowerCase(java.util.Locale.ROOT));
+            if (before.compareTo(name) > 0) {
+                return false;
+            }
+            before = name;
+        }
+        return !cards.isEmpty();
+    }
+
+    /** Con los nombres de carta en ese idioma; al salir vuelve el que hubiera, que es de todo el motor. */
+    private static void inCardLanguage(final String language, final Runnable body) {
+        final String before = forge.util.CardTranslation.getLanguageSelected();
+        try {
+            forge.util.CardTranslation.preloadTranslation(language,
+                    forge.localinstance.properties.ForgeConstants.LANG_DIR);
+            body.run();
+        } finally {
+            forge.util.CardTranslation.preloadTranslation(before,
+                    forge.localinstance.properties.ForgeConstants.LANG_DIR);
         }
     }
 
@@ -3511,6 +3758,19 @@ public final class DeckRulesCheck {
         @Override
         public boolean enforcesCardPool() {
             return false;
+        }
+
+        /** Lo que vale cada una; null = sin precios. */
+        private java.util.Map<String, Integer> prices;
+
+        @Override
+        public boolean hasPrices() {
+            return prices != null;
+        }
+
+        @Override
+        public int price(final PaperCard card) {
+            return prices == null ? 0 : prices.getOrDefault(card.getName(), 0);
         }
 
         /** Las ediciones de los Landscape Sketchbook; null = sin basicas ofrecidas. */
