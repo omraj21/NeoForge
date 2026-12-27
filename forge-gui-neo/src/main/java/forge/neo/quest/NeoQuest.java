@@ -403,12 +403,22 @@ public final class NeoQuest {
 
     /** Deja cargada una aventura ya guardada. */
     public static boolean load(final String name) {
+        return load(name, true);
+    }
+
+    /**
+     * @param repair si se guarda lo que haya que arreglar. Al recuperar la copia,
+     *               no: guardar pasa el .dat al .bak, y hasta saber que la copia se
+     *               abre no se toca ninguno de los dos. Se arregla al jugarla
+     */
+    private static boolean load(final String name, final boolean repair) {
         final File file = fileOf(name);
         if (!file.isFile()) {
             return false;
         }
+        final boolean fixed;
         try {
-            final forge.gamemodes.quest.data.QuestData data = QuestDataIO.loadData(file);
+            final forge.gamemodes.quest.data.QuestData data = read(file);
             // Guardar va a <nombre INTERNO>.dat, y se ha leido <name>.dat: si no
             // coinciden, cada duelo se guardaria en OTRO fichero y al volver a
             // abrir esta Quest saldria siempre como estaba (15-10-2026).
@@ -421,19 +431,52 @@ public final class NeoQuest {
             // Las cuatro arreglan algo guardado mal; las cuatro, antes de guardar.
             final boolean renamed = repairDeckNames();
             final boolean restored = QuestUpgradeLevels.restoreFixed();
-            if (dropSideboards() | renamed | aligned | restored) {
-                save();
-            }
-            // Ya, con lo que hay: si esperase al primer guardado, ese seria el del
-            // primer sobre que abras y sus cartas contarian como de antes.
-            QuestAcquired.sync();
-            forgetDuels();
-            remember(name);
-            return true;
+            fixed = dropSideboards() | renamed | aligned | restored;
         } catch (final IOException e) {
             System.err.println("[neo] no se ha podido cargar la aventura: " + e);
             return false;
+        } catch (final RuntimeException e) {
+            // Se lee, pero no se abre. El motor se la ha quedado antes de mirarla:
+            // sin quitarsela, el siguiente guardado escribiria una a medias.
+            FModel.getQuest().load(null);
+            System.err.println("[neo] la aventura " + name + " se lee, pero no se abre:");
+            e.printStackTrace();
+            return false;
         }
+        // Fuera del try: que falle guardar no es que la aventura este rota.
+        if (fixed && repair) {
+            save();
+        }
+        // Ya, con lo que hay: si esperase al primer guardado, ese seria el del
+        // primer sobre que abras y sus cartas contarian como de antes.
+        QuestAcquired.sync();
+        forgetDuels();
+        remember(name);
+        return true;
+    }
+
+    /**
+     * Lee una aventura del disco sin cargarla. Es lo UNICO que decide si "se
+     * puede leer", para que la lista, {@link #load} y {@link #backupOf} no digan
+     * cosas distintas del mismo fichero (26-12-2026).
+     */
+    private static QuestData read(final File file) throws IOException {
+        final QuestData data;
+        try {
+            // El motor deja abierto el que no empieza como un GZIP (vacio, a ceros),
+            // y Windows no deja reemplazar un fichero abierto: se mira aqui antes.
+            try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+                new java.util.zip.GZIPInputStream(in).close();
+            }
+            data = QuestDataIO.loadData(file);
+        } catch (final RuntimeException e) {
+            throw new IOException("no se entiende: " + e, e);
+        }
+        // Sin esto el fichero se lee, pero el motor revienta al cargarlo.
+        if (data.getAssets() == null || data.getAchievements() == null) {
+            throw new IOException("incompleta: " + file.getName());
+        }
+        return data;
     }
 
     /** Vuelve a dejar cargada la ultima aventura que se estuviera jugando. */
@@ -650,6 +693,9 @@ public final class NeoQuest {
         if (bak.isFile()) {
             bak.delete();
         }
+        for (final File broken : brokenOf(name)) {
+            broken.delete();
+        }
         NeoColosseum.deleteSaved(name);
         NeoQuestCup.deleteSaved(name);
         NeoDailyPack.deleteSaved(name);
@@ -661,6 +707,9 @@ public final class NeoQuest {
         NeoQuestJumpstart.deleteSaved(name);
         QuestUpgradeLevels.deleteSaved(name);
         QuestPurchases.deleteSaved(name);
+        QuestRivalSets.deleteSaved(name);
+        // La marca de "partida del torneo en juego" (NeoQuestCup.startPlaying).
+        new File(ForgeConstants.QUEST_SAVE_DIR, name + ".torneo-en-juego").delete();
         final String current = FModel.getQuestPreferences()
                 .getPref(QuestPreferences.QPref.CURRENT_QUEST);
         if (current != null && current.equals(name + ".dat")) {
@@ -758,6 +807,13 @@ public final class NeoQuest {
                 }
             }
         }
+        // Lo apartado, tambien: borrar luego otra con el nombre viejo se lo llevaria.
+        for (final File broken : brokenOf(oldName)) {
+            if (!broken.renameTo(new File(ForgeConstants.QUEST_SAVE_DIR,
+                    name + broken.getName().substring(oldName.length())))) {
+                System.err.println("[quest] no se ha podido mover " + broken.getName());
+            }
+        }
         if (current != null && current.equals(oldName + ".dat")) {
             remember(name);
         }
@@ -836,7 +892,8 @@ public final class NeoQuest {
      *
      * <p>Una partida que no se pueda leer <b>sigue saliendo en la lista</b>,
      * con su nombre y marcada como ilegible. Esconderla seria lo peor que se
-     * puede hacer: es justamente la que el jugador va a querer borrar.
+     * puede hacer: es justamente la que el jugador va a querer recuperar
+     * ({@link #backupOf}) o borrar.
      */
     public static List<SaveInfo> saveInfos() {
         final List<SaveInfo> out = new ArrayList<>();
@@ -848,11 +905,7 @@ public final class NeoQuest {
 
     private static SaveInfo infoOf(final String name) {
         try {
-            final forge.gamemodes.quest.data.QuestData data =
-                    forge.gamemodes.quest.io.QuestDataIO.loadData(fileOf(name));
-            if (data == null) {
-                return new SaveInfo(name, false, 0, 0, 0, 0, false);
-            }
+            final forge.gamemodes.quest.data.QuestData data = read(fileOf(name));
             final boolean commander = data.deckConstructionRules
                     == forge.gamemodes.quest.data.DeckConstructionRules.Commander;
             int wins = 0;
@@ -889,10 +942,107 @@ public final class NeoQuest {
     /** Lee una aventura guardada sin cargarla, para poder listarla con datos. */
     public static QuestData peek(final String name) {
         try {
-            return QuestDataIO.loadData(fileOf(name));
-        } catch (final IOException | RuntimeException e) {
+            return read(fileOf(name));
+        } catch (final IOException e) {
             return null;
         }
+    }
+
+    /**
+     * La copia que deja Forge al guardar ({@code .dat.bak}: la aventura como
+     * estaba justo antes del ultimo guardado), si la hay y se puede leer; si no,
+     * null.
+     */
+    public static File backupOf(final String name) {
+        final File bak = new File(ForgeConstants.QUEST_SAVE_DIR, name + ".dat.bak");
+        if (!bak.isFile()) {
+            return null;
+        }
+        try {
+            read(bak);
+            return bak;
+        } catch (final IOException e) {
+            System.err.println("[quest] la copia de " + name + " tampoco se puede leer: " + e);
+            return null;
+        }
+    }
+
+    /**
+     * Vuelve a la copia de {@link #backupOf}. Lo decide el jugador, nunca pasa
+     * solo: se pierde lo del ultimo guardado (26-12-2026).
+     *
+     * <p>En todo momento estan en el disco la copia, que no se toca, y el original
+     * roto: en su sitio o apartado como {@code .broken-<fecha>}, que a mano puede
+     * tener arreglo. Si algo falla, el original vuelve a su sitio.
+     *
+     * @return si la aventura se abre; entonces queda cargada
+     */
+    public static boolean restoreBackup(final String name) {
+        final File dat = fileOf(name);
+        final File bak = backupOf(name);
+        if (bak == null || !dat.isFile()) {
+            return false;
+        }
+        File aside = null;
+        boolean done = false;
+        try {
+            // Un antivirus puede tener el fichero cogido un momento: si ahora si se
+            // abre, volver a la copia solo perderia lo ultimo.
+            done = load(name, false);
+            if (!done) {
+                final byte[] good = java.nio.file.Files.readAllBytes(bak.toPath());
+                aside = setAside(dat);
+                forge.neo.data.SafeFiles.write(dat, good);
+                done = load(name, false);
+            }
+        } catch (final IOException | RuntimeException e) {
+            System.err.println("[quest] no se ha podido recuperar la copia de " + name + ": " + e);
+        }
+        if (!done && aside != null) {
+            try {
+                // ATOMIC_MOVE: sin el, Java borra primero el de destino.
+                java.nio.file.Files.move(aside.toPath(), dat.toPath(),
+                        java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+            } catch (final IOException | RuntimeException e) {
+                System.err.println("[quest] el original de " + name + " se queda en " + aside + ": " + e);
+            }
+        } else if (aside != null) {
+            System.out.println("[quest] " + name + " vuelve a su copia; lo que no se leia queda en " + aside);
+        }
+        return done;
+    }
+
+    /**
+     * Deja lo roto al lado como {@code .broken-<fecha>}, igual que
+     * {@code NeoSettings}. Se COPIA: si se moviera y el juego se cerrase ahi, sin
+     * .dat la aventura ya no saldria en la lista. Solo se mueve lo que no se puede
+     * ni copiar (un sector malo).
+     */
+    private static File setAside(final File dat) throws IOException {
+        final File aside = new File(dat.getPath() + ".broken-"
+                + new java.text.SimpleDateFormat("yyyyMMdd-HHmmss-SSS", java.util.Locale.ROOT)
+                        .format(new java.util.Date()));
+        final byte[] broken;
+        try {
+            broken = java.nio.file.Files.readAllBytes(dat.toPath());
+        } catch (final IOException e) {
+            java.nio.file.Files.move(dat.toPath(), aside.toPath());
+            return aside;
+        }
+        forge.neo.data.SafeFiles.write(aside, broken);
+        return aside;
+    }
+
+    /**
+     * Lo que {@link #setAside} ha dejado de esa aventura. Con la fecha entera y no
+     * solo el principio: "Ana.dat.broken-x" puede ser el nombre de OTRA.
+     */
+    private static File[] brokenOf(final String name) {
+        final java.util.regex.Pattern mine = java.util.regex.Pattern.compile(
+                java.util.regex.Pattern.quote(name + ".dat.broken-") + "\\d{8}-\\d{6}-\\d{3}");
+        final File[] found = new File(ForgeConstants.QUEST_SAVE_DIR)
+                .listFiles((dir, file) -> mine.matcher(file).matches());
+        return found == null ? new File[0] : found;
     }
 
     private static File fileOf(final String name) {
