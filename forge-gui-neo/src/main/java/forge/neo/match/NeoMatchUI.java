@@ -392,7 +392,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 // En el mulligan Forge NO concede ("lblWaitingforActions", con su
                 // dialogo de error): ahi la rendicion la pone endTheGameForReal.
                 if (!QuietConcede.tryConcede(this) && !inMulligan()) {
-                    concede();
+                    if (mode == Mode.OBSERVE) {
+                        // Mirando no hay nada que conceder, y concede() la para
+                        // antes de cerrarla: a veces su hilo llegaba a esa pausa
+                        // y ahi se quedaba, con la partida entera, porque el que
+                        // viene a acabarla espera por el (26-12-2026).
+                        getGameController().nextGameDecision(NextGameDecision.QUIT);
+                    } else {
+                        concede();
+                    }
                 }
             } catch (final RuntimeException e) {
                 // No se deja pasar en silencio, pero TAMPOCO se aborta la
@@ -2243,7 +2251,7 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      * pasos. Primero el {@code alphaStrike} REAL — es quien sabe elegir
      * defensor y cumplir los ataques obligados, y reproducir esa logica aqui
      * seria justo la logica de reglas que este proyecto no toca. Luego se
-     * retira del combate cada ficha que haya declarado, tocando el
+     * retiran del combate las fichas que declaras tu, tocando el
      * {@code Combat} directamente: el mismo truco que ya usa
      * {@code assignRequiredBlocks} para los bloqueos obligados. Hace falta
      * porque {@code InputAttack} no publica un "quitar" que valga para
@@ -2254,6 +2262,11 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      *
      * <p>Si alguna ficha estaba obligada a atacar, el motor rechazara pasar
      * prioridad hasta que se resuelva — ni un caso mas que comprobar aqui.
+     *
+     * <p>Solo las tuyas, y solo con TU ataque delante (26-12-2026). En equipo
+     * los dos declaran, uno detras de otro, en el mismo {@code Combat}: ahi
+     * pueden estar ya las fichas de tu companyero. Y pulsado en el ataque de
+     * otro, {@code alphaStrike} no hacia nada pero sus fichas si se iban.
      */
     public boolean attackWithNonTokens() {
         if (!interactive() || finished.get()) {
@@ -2263,25 +2276,45 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (!(gc instanceof forge.player.PlayerControllerHuman human)) {
             return false;
         }
-        respondLater(() -> {
-            human.alphaStrike();
-            final Game game = human.getGame();
-            final forge.game.combat.Combat combat = game == null ? null : game.getCombat();
-            if (combat == null) {
-                return;
-            }
-            boolean removed = false;
-            for (final forge.game.card.Card c : new java.util.ArrayList<>(combat.getAttackers())) {
-                if (c.isToken()) {
-                    combat.removeFromCombat(c);
-                    removed = true;
-                }
-            }
-            if (removed) {
-                game.fireEvent(new forge.game.event.GameEventCombatChanged());
-            }
-        });
+        respondLater(() -> strikeWithoutTokens(human));
         return true;
+    }
+
+    /** Lo de arriba, ya en el hilo de la interfaz. Aparte para {@code attackcheck}, que no tiene mesa. */
+    static void strikeWithoutTokens(final forge.player.PlayerControllerHuman human) {
+        // Se mira aqui y no al pulsar: mientras, el motor puede haber seguido.
+        if (!(pendingInput(human) instanceof forge.gamemodes.match.input.InputAttack attack)) {
+            return;
+        }
+        // Quien declara: tu, o el jugador cuyo turno llevas. No vale
+        // Combat.getAttackingPlayer(): en equipo es siempre el primero.
+        final forge.game.player.Player declarer = attack.getController().getPlayer();
+        human.alphaStrike();
+        final Game game = human.getGame();
+        final forge.game.combat.Combat combat = game == null ? null : game.getCombat();
+        if (combat == null) {
+            return;
+        }
+        final List<forge.game.card.Card> tokens = tokensDeclaredBy(combat.getAttackers(), declarer);
+        tokens.forEach(combat::removeFromCombat);
+        if (!tokens.isEmpty()) {
+            game.fireEvent(new forge.game.event.GameEventCombatChanged());
+        }
+    }
+
+    /** Las fichas de este ataque que declara ese jugador (en equipo, cada uno las suyas). */
+    static List<forge.game.card.Card> tokensDeclaredBy(final Iterable<forge.game.card.Card> attackers,
+                                                       final forge.game.player.Player declarer) {
+        final List<forge.game.card.Card> tokens = new ArrayList<>();
+        for (final forge.game.card.Card c : attackers) {
+            final forge.game.player.Player controller = c.getController();
+            // Como en PhaseHandler: a uno le puede declarar el ataque otro.
+            if (c.isToken() && declarer == java.util.Objects.requireNonNullElse(
+                    controller.getDeclaresAttackers(), controller)) {
+                tokens.add(c);
+            }
+        }
+        return tokens;
     }
 
     /** El menu de click derecho del stack, para lo de arriba. False si esta vacio. */
@@ -5025,6 +5058,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         // "Otra partida" reusa este NeoMatchUI: una pregunta pendiente de la
         // anterior seria un dialogo fantasma sobre la mesa nueva.
         uiRunLater(() -> table.forgetEngineDialogs());
+        // Y la de askOnce que se quedo sin contestar: con su marca puesta, la de
+        // esta partida no saldria (26-12-2026). Se va con su dialogo: el invitado
+        // en red repite mesa, y ahi seguiria; si es que ha vuelto tras un corte,
+        // el anfitrion se la pregunta otra vez.
+        final boolean commanderAsked = commanderReturnUp.getAndSet(false);
+        final boolean topOrBottomAsked = topOrBottomUp.getAndSet(false);
+        if (commanderAsked || topOrBottomAsked) {
+            uiRunLater(() -> table.getOverlay().hide());
+        }
         gameOverShowing = false;
         // Y el "he pedido salir" de la anterior (Discord, 14-11-2026: en red,
         // el invitado solo veia el resultado de la PRIMERA partida). El
@@ -5447,6 +5489,14 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 respondLater(() -> getGameController().nextGameDecision(NextGameDecision.CONTINUE));
                 return;
             }
+            respondLater(() -> getGameController().nextGameDecision(NextGameDecision.QUIT));
+        } else if (gv != null && gv.isMatchOver()
+                && gv.getGameType() == forge.game.GameType.Constructed) {
+            // Lo que se mira lo cierra el motor solo, menos en Constructed
+            // (Estandar, Modern, Pauper...): ahi deja la mesa abierta para el
+            // espectador (HostedMatch.startGame). Ni se volvia al cuadro del
+            // torneo ni salia el del final de "Ver a la IA" (26-12-2026). Un
+            // empate no acaba el partido: el motor juega otra.
             respondLater(() -> getGameController().nextGameDecision(NextGameDecision.QUIT));
         }
     }
@@ -6109,8 +6159,8 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
      */
     private static final String COMMANDER_RETURN_MARK = "would be put into its owner's hand or library";
 
-    /** Ya hay un dialogo de 903.9b puesto: el motor repite el aviso mientras espera. */
-    private final AtomicBoolean commanderReturnUp = new AtomicBoolean();
+    /** Ya hay un dialogo de 903.9b puesto (la marca de {@link #askOnce}). */
+    final AtomicBoolean commanderReturnUp = new AtomicBoolean();
 
     /**
      * "Tu comandante va a ir a tu mano (o a tu biblioteca): o a la zona de mando?"
@@ -6135,46 +6185,73 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (message == null || table == null || !message.contains(COMMANDER_RETURN_MARK)) {
             return false;
         }
-        if (!commanderReturnUp.compareAndSet(false, true)) {
-            return true;
-        }
         final CardView commander = commanderNamedIn(message);
+        return askOnce(commanderReturnUp, NeoText.get("commander.returnPrompt"), commander,
+                commander == null ? NeoText.get("commander.yours") : null,
+                NeoText.get("commander.returnAsk"),
+                List.of(NeoText.get("commander.toZone"), NeoText.get("commander.letItGo")));
+    }
+
+    /**
+     * Saca a un dialogo, con su carta, una pregunta de si (la primera opcion) o
+     * no que el motor REPITE mientras espera. {@code up} dice que ya esta
+     * puesta: contestar dos veces liberaria dos veces al motor, y volver a
+     * montar el dialogo encima del que ya esta puesto pierde la respuesta a
+     * medio dar.
+     *
+     * <p>La marca no puede quedarse puesta sin pregunta: la siguiente no saldria
+     * (26-12-2026). Se quita al contestar, y tambien si el dialogo no llega a
+     * salir; si la partida acaba sin que se conteste, en {@link #openView}.
+     *
+     * @return true si nos hemos hecho cargo de la pregunta
+     */
+    private boolean askOnce(final AtomicBoolean up, final String prompt, final CardView card,
+                            final String title, final String question, final List<String> options) {
         final UiDispatcher ui = uiDispatcher();
         if (ui == null) {
-            commanderReturnUp.set(false);
             return false;
+        }
+        if (!up.compareAndSet(false, true)) {
+            return true;
         }
         final TableBinder b = binder;
         if (b != null) {
-            b.setPrompt(NeoText.get("commander.returnPrompt"));
+            b.setPrompt(prompt);
         }
         final AtomicBoolean answered = new AtomicBoolean();
         ui.runLater(() -> {
-            final CardPromptDialog dialog = new CardPromptDialog(
-                    commander,
-                    commander == null ? NeoText.get("commander.yours") : null,
-                    NeoText.get("commander.returnAsk"),
-                    List.of(NeoText.get("commander.toZone"), NeoText.get("commander.letItGo")),
-                    0,
-                    table.zoomCardWidth() * 0.62,
-                    index -> {
-                        if (!answered.compareAndSet(false, true)) {
-                            return;
-                        }
-                        table.getOverlay().hide();
-                        commanderReturnUp.set(false);
-                        final boolean toCommand = index != null && index == 0;
-                        respondLater(() -> {
-                            if (toCommand) {
-                                getGameController().selectButtonOk();
-                            } else {
-                                getGameController().selectButtonCancel();
+            boolean shown = false;
+            try {
+                final CardPromptDialog dialog = new CardPromptDialog(card, title, question, options, 0,
+                        table.zoomCardWidth() * 0.62,
+                        index -> {
+                            if (!answered.compareAndSet(false, true)) {
+                                return;
                             }
+                            try {
+                                table.getOverlay().hide();
+                            } finally {
+                                up.set(false);
+                            }
+                            final boolean yes = index != null && index == 0;
+                            respondLater(() -> {
+                                if (yes) {
+                                    getGameController().selectButtonOk();
+                                } else {
+                                    getGameController().selectButtonCancel();
+                                }
+                            });
                         });
-                    });
-            table.getPromptBanner().hide();
-            table.getOverlay().show(dialog);
-            table.requestLayout();
+                // El cartel del stack no puede quedarse por encima de una pregunta.
+                table.getPromptBanner().hide();
+                table.getOverlay().show(dialog);
+                shown = true;
+                table.requestLayout();
+            } finally {
+                if (!shown) {
+                    up.set(false);
+                }
+            }
         });
         return true;
     }
@@ -6701,58 +6778,13 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
         if (!scry && !surveil) {
             return false;
         }
-        // El motor repite el aviso mientras el input sigue vivo. Contestar dos
-        // veces liberaria dos veces al motor, y volver a montar el dialogo
-        // encima del que ya esta puesto pierde la respuesta a medio dar.
-        if (!topOrBottomUp.compareAndSet(false, true)) {
-            return true;
-        }
         final String ask = NeoText.get(scry ? "scry.ask" : "surveil.ask");
-        final TableBinder b = binder;
-        if (b != null) {
-            b.setPrompt(ask);
-        }
-
-        final UiDispatcher ui = uiDispatcher();
-        if (ui == null) {
-            topOrBottomUp.set(false);
-            return false;
-        }
-        final AtomicBoolean answered = new AtomicBoolean();
-        ui.runLater(() -> {
-            final CardPromptDialog dialog = new CardPromptDialog(
-                    card,
-                    null,
-                    ask,
-                    List.of(NeoText.get("scry.top"),
-                            NeoText.get(scry ? "scry.bottom" : "surveil.grave")),
-                    0,
-                    table.zoomCardWidth() * 0.62,
-                    index -> {
-                        if (!answered.compareAndSet(false, true)) {
-                            return;
-                        }
-                        table.getOverlay().hide();
-                        topOrBottomUp.set(false);
-                        final boolean top = index != null && index == 0;
-                        respondLater(() -> {
-                            if (top) {
-                                getGameController().selectButtonOk();
-                            } else {
-                                getGameController().selectButtonCancel();
-                            }
-                        });
-                    });
-            // El cartel del stack no puede quedarse por encima de una pregunta.
-            table.getPromptBanner().hide();
-            table.getOverlay().show(dialog);
-            table.requestLayout();
-        });
-        return true;
+        return askOnce(topOrBottomUp, ask, card, null, ask,
+                List.of(NeoText.get("scry.top"), NeoText.get(scry ? "scry.bottom" : "surveil.grave")));
     }
 
-    /** Hay un "arriba o abajo" puesto ahora mismo. */
-    private final AtomicBoolean topOrBottomUp = new AtomicBoolean();
+    /** Hay un "arriba o abajo" puesto ahora mismo (la marca de {@link #askOnce}). */
+    final AtomicBoolean topOrBottomUp = new AtomicBoolean();
 
     /**
      * El comandante del que va la pregunta.

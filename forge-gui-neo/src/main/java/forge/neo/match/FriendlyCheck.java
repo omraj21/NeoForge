@@ -1,5 +1,6 @@
 package forge.neo.match;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -10,9 +11,14 @@ import forge.deck.Deck;
 import forge.game.Game;
 import forge.game.GameRules;
 import forge.game.GameType;
+import forge.game.Match;
+import forge.game.card.Card;
 import forge.game.player.Player;
 import forge.game.player.RegisteredPlayer;
 import forge.gamemodes.match.HostedMatch;
+import forge.item.PaperCard;
+import forge.item.PaperToken;
+import forge.model.FModel;
 import forge.neo.tutorial.TutorialState;
 
 /**
@@ -117,15 +123,80 @@ public final class FriendlyCheck {
         final String target = attack.contains("->") ? attack.substring(attack.indexOf("->") + 2) : "";
         check("en la partida, la IA ataca a la otra IA (" + target + ")",
                 names[2] != null && target.equals(names[2]));
-        check("y no a ti", names[0] != null && !target.contains(names[0]));
+        check("y no a ti", names[0] != null && !target.equals(names[0]));
         check("y lo cuenta como apartado", FriendlyAttacks.sparedCount() > sparedBefore);
         check("desarmado al acabar", FriendlyAttacks.armedLevel() == FriendlyAttacks.NORMAL);
+
+        // En otra partida: en la de arriba cambiarian cuanto amenaza cada uno.
+        tokens(new Match(rules, players, "fichas").createGame());
+        wholeMatch(rules, players);
 
         gui.shutdown();
         System.out.printf(Locale.ROOT, "%n  %d bien, %d mal%n", passed, failed);
         if (failed > 0) {
             throw new IllegalStateException(failed + " comprobacion(es) de la IA amable han fallado");
         }
+    }
+
+    /**
+     * "Atacar con todo, menos las fichas": en equipo los dos declaran en el
+     * mismo combate, y cada uno retira solo las que declara el
+     * ({@link NeoMatchUI#tokensDeclaredBy}).
+     */
+    private static void tokens(final Game game) {
+        final Player p0 = game.getPlayers().get(0);
+        final Player p1 = game.getPlayers().get(1);
+        final PaperToken servo = FModel.getMagicDb().getAllTokens().getToken("c_1_1_a_servo");
+        final PaperCard bears = FModel.getMagicDb().getCommonCards().getCard("Grizzly Bears");
+        final Card token0 = Card.fromPaperCard(servo, p0);
+        final Card token1 = Card.fromPaperCard(servo, p1);
+        final List<Card> attackers = List.of(token0, Card.fromPaperCard(bears, p0),
+                token1, Card.fromPaperCard(bears, p1));
+
+        check("atacar sin las fichas: el primero del equipo retira solo la suya",
+                NeoMatchUI.tokensDeclaredBy(attackers, p0).equals(List.of(token0)));
+        check("y el segundo, solo la suya",
+                NeoMatchUI.tokensDeclaredBy(attackers, p1).equals(List.of(token1)));
+        final long ts = game.getNextTimestamp();
+        p1.addDeclaresAttackers(ts, p0);
+        check("si el primero declara por los dos, las dos",
+                NeoMatchUI.tokensDeclaredBy(attackers, p0).equals(List.of(token0, token1)));
+        check("y el segundo, ninguna", NeoMatchUI.tokensDeclaredBy(attackers, p1).isEmpty());
+        p1.removeDeclaresAttackers(ts);
+    }
+
+    /**
+     * El ajuste vale para el partido entero: al mejor de 3 se perdia en la
+     * segunda partida (26-12-2026). Pero no para otro, y sin dejar en memoria
+     * uno que se acabo sin desarmar.
+     */
+    private static void wholeMatch(final GameRules rules, final List<RegisteredPlayer> players) {
+        final Match match = new Match(rules, players, "al mejor de 3");
+        FriendlyAttacks.arm(FriendlyAttacks.VERY_LOW);
+        check("la primera partida se queda con el ajuste", FriendlyAttacks.isArmedGame(match.createGame()));
+        check("la segunda del mismo partido tambien lo tiene", FriendlyAttacks.isArmedGame(match.createGame()));
+        check("y la de otro partido, no",
+                !FriendlyAttacks.isArmedGame(new Match(rules, players, "otro").createGame()));
+
+        FriendlyAttacks.arm(FriendlyAttacks.VERY_LOW);
+        final WeakReference<Match> over = playedMatch(rules, players);
+        for (int i = 0; i < 50 && over.get() != null; i++) {
+            System.gc();
+            try {
+                Thread.sleep(100);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        check("un partido acabado se suelta aunque siga armado", over.get() == null);
+        FriendlyAttacks.disarm();
+    }
+
+    /** Aparte, para que el partido no se quede en una variable de {@link #wholeMatch}. */
+    private static WeakReference<Match> playedMatch(final GameRules rules, final List<RegisteredPlayer> players) {
+        final Match match = new Match(rules, players, "acabado");
+        FriendlyAttacks.isArmedGame(match.createGame());
+        return new WeakReference<>(match);
     }
 
     private static void check(final String what, final boolean ok) {

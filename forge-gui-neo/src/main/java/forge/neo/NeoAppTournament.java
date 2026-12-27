@@ -248,12 +248,11 @@ final class NeoAppTournament {
 
         final Thread engine = new Thread(() -> {
             NeoGame.Result r = null;
-            int winner = a;
+            int winner = -1;
             try {
                 r = NeoGame.play(deckA, 1, NeoMatchUI.Mode.OBSERVE, NeoGame.NO_LIMIT,
                         false, liveBinder, null, true, format, java.util.List.of(deckA, deckB), 1);
-                final String seat0 = forge.neo.look.NeoPlayers.aiName(0);
-                winner = r.winner != null && r.winner.equals(seat0) ? a : b;
+                winner = forge.neo.tournament.NeoTournament.winnerOf(r, a, b);
             } catch (final Exception e) {
                 System.err.println("[neo] la partida observada del torneo ha fallado: " + e);
                 e.printStackTrace();
@@ -269,7 +268,10 @@ final class NeoAppTournament {
                         app.showGameBroke(() -> showTournamentRun(tournament));
                         return;
                     }
-                    if (played.completed) {
+                    // Sin un ganador claro no se apunta nada (26-12-2026: irse a
+                    // medias le daba la ronda a uno cualquiera). La pareja sigue
+                    // pendiente, y el cuadro vuelve a ofrecer como resolverla.
+                    if (result >= 0) {
                         tournament.recordMatch(a, b, result);
                     }
                     showTournamentRun(tournament);
