@@ -35,6 +35,16 @@ public final class NeoGame {
     private NeoGame() {
     }
 
+    /**
+     * Sin limite de tiempo, para la partida que juega o mira una persona: puede
+     * durar horas, y la que no acaba no cuenta. Tampoco vale un tope muy largo:
+     * donde la partida corre en el hilo que la lanza (Ascenso, el torneo) el
+     * tiempo empieza a contar al ACABAR, y quien dejara puesta la pantalla del
+     * final perderia la victoria (26-12-2026). De un motor colgado saca el
+     * vigilante de "Salir" ({@code NeoMatchUI}).
+     */
+    public static final int NO_LIMIT = Integer.MAX_VALUE;
+
     /** Resultado de una partida, para poder validar desde fuera. */
     public static final class Result {
         public final boolean completed;
@@ -130,7 +140,8 @@ public final class NeoGame {
      * @param deck        mazo a usar para todos los asientos
      * @param opponents   numero de oponentes IA
      * @param mode        OBSERVE (todo IA) o AUTO_PLAY (humano automatico)
-     * @param timeoutSecs tope de tiempo antes de dar la partida por colgada
+     * @param timeoutSecs tope de tiempo antes de dar la partida por colgada, o
+     *                    {@link #NO_LIMIT}
      * @param verbose     traza detallada de fases y eventos
      */
     public static Result play(final Deck deck, final int opponents, final NeoMatchUI.Mode mode,
@@ -410,8 +421,6 @@ public final class NeoGame {
         if (binder != null) {
             gui.setBinder(binder);
             gui.setTable(binder.getTable());
-            // El menu de pausa necesita poder decirle "sal de aqui".
-            binder.setMatchUi(gui);
         }
         // Chaos Orb con la errata de Old School, solo en Old School (ChaosOrbErrata).
         ChaosOrbErrata.forFormat(format);
@@ -539,6 +548,13 @@ public final class NeoGame {
         // FModel.getPreferences() y nadie la habria vuelto a mirar.
         applyNeoRules(rules);
 
+        // El menu de pausa necesita poder decirle "sal de aqui": desde ya. Y si
+        // el jugador se ha ido mientras se montaba, no se empieza.
+        if (binder != null && !binder.claimStart(gui)) {
+            forge.neo.look.NeoLook.setDeckInPlay(null);
+            return notStarted(gui);
+        }
+
         if (mode == NeoMatchUI.Mode.OBSERVE) {
             // Abajo, el asiento que juega TU mazo: el ultimo que lo recibe (los
             // de delante llevan los de los rivales). El motor numera los
@@ -583,7 +599,9 @@ public final class NeoGame {
         final int turns = gui.getGameView() == null ? 0 : gui.getGameView().getTurn();
         final String winner = gui.getGameView() == null ? null : gui.getGameView().getWinningPlayerName();
 
-        if (!completed) {
+        if (!completed && timeoutSecs == NO_LIMIT) {
+            System.out.printf(Locale.ROOT, "%n  LEFT: the game had not finished (turn %d).%n", turns);
+        } else if (!completed) {
             System.out.printf(Locale.ROOT,
                     "%n  TIMEOUT: the game did not finish in %ds (turn %d).%n",
                     timeoutSecs, turns);
@@ -626,6 +644,13 @@ public final class NeoGame {
         return out;
     }
 
+    /** La mesa se dejo antes de empezar ({@link TableBinder#claimStart}): no se ha jugado nada. */
+    private static Result notStarted(final NeoMatchUI gui) {
+        System.out.println("  The table was left before the game started: it is not played.");
+        gui.shutdown();
+        return new Result(false, 0, 0, null, gui.getExitAction(), -1);
+    }
+
     /**
      * Juega un puzzle.
      *
@@ -655,7 +680,6 @@ public final class NeoGame {
         if (binder != null) {
             gui.setBinder(binder);
             gui.setTable(binder.getTable());
-            binder.setMatchUi(gui);
         }
 
         ChaosOrbErrata.forFormat(null); // no es Old School: Chaos Orb del Oracle
@@ -678,9 +702,14 @@ public final class NeoGame {
                 }
             }
         }));
-        match.setEndGameHook(() -> puzzle.savePuzzleSolve(
-                match.getGame() != null && match.getGame().getOutcome() != null
-                        && match.getGame().getOutcome().isWinner(GamePlayerUtil.getGuiPlayer())));
+        match.setEndGameHook(() -> {
+            // Dejado a la fuerza: si el motor acaba despues, ya no es del jugador.
+            if (binder != null && binder.isAbandoned()) {
+                return;
+            }
+            puzzle.savePuzzleSolve(match.getGame() != null && match.getGame().getOutcome() != null
+                    && match.getGame().getOutcome().isWinner(GamePlayerUtil.getGuiPlayer()));
+        });
 
         final List<RegisteredPlayer> players = new ArrayList<>();
         final RegisteredPlayer human = new RegisteredPlayer(new Deck())
@@ -705,6 +734,9 @@ public final class NeoGame {
 
         final GameRules rules = new GameRules(GameType.Puzzle);
         rules.setGamesPerMatch(1);
+        if (binder != null && !binder.claimStart(gui)) {
+            return notStarted(gui);
+        }
         match.startMatch(rules, null, players, human, gui);
 
         boolean completed = false;
@@ -766,7 +798,6 @@ public final class NeoGame {
         if (binder != null) {
             gui.setBinder(binder);
             gui.setTable(binder.getTable());
-            binder.setMatchUi(gui);
         }
         // La leccion se engancha a la partida AQUI y no esperando a que
         // aparezca: es el unico momento en que ya existe el NeoMatchUI y
@@ -798,6 +829,9 @@ public final class NeoGame {
 
         final GameRules rules = new GameRules(GameType.Puzzle);
         rules.setGamesPerMatch(1);
+        if (binder != null && !binder.claimStart(gui)) {
+            return notStarted(gui);
+        }
         match.startMatch(rules, null, players, human, gui);
 
         boolean completed = false;

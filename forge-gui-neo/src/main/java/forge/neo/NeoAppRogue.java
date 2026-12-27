@@ -47,8 +47,14 @@ final class NeoAppRogue {
     private final RogueSession session;
     /** Si la logica esta trabajando (un nodo, un duelo): la pantalla no deja pulsar nada. */
     private volatile boolean running;
-    /** El hilo que esta esperando a un duelo (para soltarlo si el motor revienta). */
+    /** El hilo que esta esperando a un duelo (para soltarlo si el motor no contesta). */
     private volatile Thread duelThread;
+    /**
+     * La mesa del ultimo duelo de esta accion, o null. Si se dejo a la fuerza, el
+     * jugador ya esta en otra pantalla: al volver el duelo no se toca nada suyo.
+     * Solo en el hilo de JavaFX.
+     */
+    private TableBinder duelBinder;
 
     NeoAppRogue(final NeoApp app) {
         this.app = app;
@@ -61,7 +67,7 @@ final class NeoAppRogue {
             @Override
             public TableBinder openTable() {
                 // El hilo que espera la partida: si el motor revienta, se le interrumpe
-                // para que no se quede una hora esperando (ver putTable).
+                // para que no se quede esperando para siempre (ver putTable).
                 duelThread = Thread.currentThread();
                 return onFx(NeoAppRogue.this::putTable);
             }
@@ -70,9 +76,11 @@ final class NeoAppRogue {
             public void closeTable() {
                 duelThread = null;
                 onFx(() -> {
-                    app.binder = null;
-                    app.runAtStake = false;
-                    showMapNow();
+                    if (!duelLeftBehind()) {
+                        app.binder = null;
+                        app.runAtStake = false;
+                        showMapNow();
+                    }
                     return Boolean.TRUE;
                 });
             }
@@ -515,17 +523,24 @@ final class NeoAppRogue {
         app.showTable();
         final TableBinder binder = new TableBinder(app.table);
         app.binder = binder;
+        duelBinder = binder;
         app.table.setPrompt(NeoText.get("app.preparingDuel"));
-        // Si el MOTOR revienta, la partida no acaba nunca y el hilo de la run se
-        // quedaria una hora esperando: se le interrumpe, y RogueDuel lo trata como
-        // una partida rota (no cuenta como derrota).
+        // Si el MOTOR revienta, o no contesta al salir, la partida no acaba nunca y
+        // el hilo de la run se quedaria esperando, con el modo bloqueado: se
+        // le interrumpe, y RogueDuel lo trata como una partida rota (no cuenta como
+        // derrota). Si no llego a empezar, el hilo vuelve solo.
         binder.setOnAbandoned(why -> {
             final Thread t = duelThread;
-            if (why == TableBinder.Abandon.CRASH && t != null) {
+            if (why != TableBinder.Abandon.BEFORE_START && t != null) {
                 t.interrupt();
             }
         });
         return binder;
+    }
+
+    /** Si el duelo de esta accion se dejo a la fuerza. Solo en el hilo de JavaFX. */
+    private boolean duelLeftBehind() {
+        return duelBinder != null && app.leftBehind(duelBinder);
     }
 
     // ------------------------------------------------------------------
@@ -543,6 +558,7 @@ final class NeoAppRogue {
             return; // un doble clic no lanza dos acciones (dos runs, dos nodos)
         }
         running = true;
+        duelBinder = null;
         if (shown() instanceof RogueMapScreen map) {
             map.setBusy(true);
         }
@@ -564,6 +580,9 @@ final class NeoAppRogue {
             final Throwable failed = failure;
             Platform.runLater(() -> {
                 running = false;
+                if (duelLeftBehind()) {
+                    return;
+                }
                 if (failed != null) {
                     afterAction();
                     message(NeoText.get("rogue.error.title"), NeoText.get("rogue.error", String.valueOf(failed)));

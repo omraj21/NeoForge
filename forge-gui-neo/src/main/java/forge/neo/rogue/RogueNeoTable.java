@@ -24,9 +24,6 @@ import java.util.function.Supplier;
  */
 public final class RogueNeoTable implements RogueTable {
 
-    /** Cuanto se espera a un duelo antes de darlo por colgado (como Ascenso). */
-    private static final int TIMEOUT_SECS = 60 * 60;
-
     private final Supplier<TableBinder> open;
     private final Runnable close;
     private final NeoMatchUI.Mode mode;
@@ -46,11 +43,12 @@ public final class RogueNeoTable implements RogueTable {
     @Override
     public GameView play(RogueSeats seats) {
         NeoGame.Result result = null;
+        TableBinder binder = null;
         try {
-            TableBinder binder = open.get();
+            binder = open.get();
             NeoMatchUI.Mode playMode = binder == null ? NeoMatchUI.Mode.AUTO_PLAY : mode;
-            // Sin nadie delante (el comprobador) no se espera una hora a un motor muerto.
-            int timeout = playMode == NeoMatchUI.Mode.HUMAN ? TIMEOUT_SECS : 180;
+            // Sin nadie delante (el comprobador) no se espera para siempre a un motor muerto.
+            int timeout = playMode == NeoMatchUI.Mode.HUMAN ? NeoGame.NO_LIMIT : 180;
             result = NeoGame.play(seats.humanDeck(), 1, playMode, timeout, false, binder,
                 null, true, NeoFormat.COMMANDER, List.of(seats.planeboundDeck()), 1, new Seating(seats),
                 NeoMatchUI.Ending.ROGUE);
@@ -62,8 +60,10 @@ public final class RogueNeoTable implements RogueTable {
             Thread.interrupted();
             close.run();
         }
+        // Una mesa dejada a la fuerza no cuenta aunque la partida acabe despues: el
+        // jugador ya se fue, y RogueDuel vuelve a lo ultimo guardado (26-12-2026).
         if (result == null || !result.completed || result.lastGame == null
-                || result.lastGame.getOutcome() == null) {
+                || result.lastGame.getOutcome() == null || binder != null && binder.isAbandoned()) {
             return null;
         }
         return result.lastGame;

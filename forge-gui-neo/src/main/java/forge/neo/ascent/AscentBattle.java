@@ -773,6 +773,7 @@ public final class AscentBattle {
      * setter y la vida hay que ponerla justo despues de {@code forVariants}.
      *
      * @param binder la mesa, o {@code null} para jugar sin ventana
+     * @return como ha acabado, o {@code null} si no cuenta ({@link #counts})
      */
     public static Outcome fight(final AscentRun run, final AscentNode node,
                                 final NeoMatchUI.Mode mode, final int timeoutSecs,
@@ -809,6 +810,9 @@ public final class AscentBattle {
                 binder, plan.aiProfile, autoMana,
                 run.getMode() == AscentRun.Mode.COMMANDER ? NeoFormat.COMMANDER : NeoFormat.ESTANDAR,
                 decks, 1, seating(plan), NeoMatchUI.Ending.ASCENT);
+        if (!counts(result.completed, binder != null && binder.isAbandoned())) {
+            return null;
+        }
 
         // ⚠️ GANAR y SOBREVIVIR no son lo mismo, y confundirlos rompe el modo
         // en las dos direcciones. Se puede perder una partida de Magic con
@@ -834,6 +838,16 @@ public final class AscentBattle {
             return new Outcome(false, true, result.exit, true);
         }
         return new Outcome(won, won && alive, result.exit);
+    }
+
+    /**
+     * Si lo que ha devuelto la partida <b>es un resultado</b> (26-12-2026). Sin
+     * acabar no lo es: contaba como perder, y borraba una run que nadie habia
+     * perdido. Y si la mesa se dejo a la fuerza llega tarde: lo que tocaba lo
+     * hizo ya quien la dejo ({@code TableBinder.Abandon}).
+     */
+    static boolean counts(final boolean completed, final boolean abandoned) {
+        return completed && !abandoned;
     }
 
     /**

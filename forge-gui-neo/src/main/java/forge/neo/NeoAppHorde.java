@@ -124,8 +124,7 @@ final class NeoAppHorde {
                         app.casualBinder = null;
                     }
                     // Si ya se salio por las bravas, el jugador esta en otra pantalla.
-                    if (app.abandonedBinder == binder) {
-                        app.abandonedBinder = null;
+                    if (app.leftBehind(binder)) {
                         return;
                     }
                     app.binder = null;

@@ -72,11 +72,12 @@ final class NeoAppTutorial {
         final forge.neo.tutorial.TutorialRun run =
                 new forge.neo.tutorial.TutorialRun(lesson, app.table, completed -> {
                     finished[0] = completed;
-                    final forge.neo.match.NeoMatchUI ui = liveBinder.getMatchUi();
-                    if (ui != null) {
-                        ui.leaveMatch(NeoMatchUI.Exit.MENU);
-                    } else {
+                    // Si la partida aun se esta montando, que no empiece detras.
+                    if (liveBinder.abandonBeforeStart()) {
+                        app.binder = null;
                         leaveTutorial(finished[0]);
+                    } else {
+                        liveBinder.getMatchUi().leaveMatch(NeoMatchUI.Exit.MENU);
                     }
                 });
 
@@ -94,12 +95,23 @@ final class NeoAppTutorial {
                 // playTutorial no vuelve hasta que el match se cierra de
                 // verdad, se haya terminado la leccion o se haya salido.
                 Platform.runLater(() -> {
+                    if (app.leftBehind(liveBinder)) {
+                        return;
+                    }
                     app.binder = null;
                     leaveTutorial(finished[0]);
                 });
             }
         }, "Game-neo-launcher");
         engine.setDaemon(true);
+        // Dejada a la fuerza, la leccion se para ahi. Y si el motor no va a
+        // contestar, se suelta su hilo; si no llego a empezar, vuelve solo.
+        liveBinder.setOnAbandoned(why -> {
+            run.cancel();
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                NeoApp.letGo(engine);
+            }
+        });
         engine.start();
     }
 

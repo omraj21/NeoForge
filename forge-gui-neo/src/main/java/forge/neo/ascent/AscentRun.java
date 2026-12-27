@@ -158,6 +158,13 @@ public final class AscentRun {
      */
     private String theme;
 
+    /**
+     * Ya esta borrada ({@link #discard}), y desde ahi este objeto no guarda
+     * nada: saliendo a la fuerza la run se pierde con la partida aun en marcha,
+     * y su hilo, al volver, la resucitaba apuntando la vida (26-12-2026).
+     */
+    private boolean discarded;
+
     private AscentRun() {
     }
 
@@ -305,8 +312,11 @@ public final class AscentRun {
         return run;
     }
 
-    /** Vuelca la run a {@code neo.properties}. */
-    public void save() {
+    /** Vuelca la run a {@code neo.properties}. Si ya se ha borrado, nada: ver {@link #discarded}. */
+    public synchronized void save() {
+        if (discarded) {
+            return;
+        }
         if (demoMode) {
             demoRun = this;
             return;
@@ -602,7 +612,10 @@ public final class AscentRun {
     }
 
     /** Apunta que el escudo se ha roto. Lo llama {@code AscentBattle.breakShield}. */
-    void noteShieldBroke() {
+    synchronized void noteShieldBroke() {
+        if (discarded) {
+            return;
+        }
         NeoSettings.set(PREFIX + "shieldsBroken", Integer.toString(getShieldsBroken() + 1));
         NeoSettings.save();
     }
@@ -654,7 +667,8 @@ public final class AscentRun {
      * <p>El {@code .dck} se borra tambien: si no, en un mes la carpeta de
      * Ascenso tiene cuarenta mazos muertos que nadie va a mirar.
      */
-    public void discard() {
+    public synchronized void discard() {
+        discarded = true;
         AscentDecks.remove(deckName);
         if (demoMode) {
             demoRun = null;

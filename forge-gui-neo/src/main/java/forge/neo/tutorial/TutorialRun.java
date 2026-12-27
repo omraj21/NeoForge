@@ -129,6 +129,9 @@ public final class TutorialRun {
      * tablero.
      */
     public void attach(final NeoMatchUI ui) {
+        if (closing) {
+            return;
+        }
         if (ui != null) {
             ui.setEventSpy(this::onEvent);
         }
@@ -264,19 +267,32 @@ public final class TutorialRun {
         if (closing) {
             return;
         }
-        closing = true;
-        poller.stop();
+        cancel();
         if (completed) {
             NeoTutorial.markDone(progress.getLesson().getId());
         }
+        if (onLeave != null) {
+            onLeave.accept(completed);
+        }
+    }
+
+    /**
+     * Se para la leccion sin darla por hecha y sin avisar a nadie: la mesa se ha
+     * dejado a la fuerza y el jugador ya esta en otra pantalla. Un paso que se
+     * estuviera cerrando, o un aviso tardio del motor, podian acabar en {@code
+     * leave(true)} y apuntarla como terminada (26-12-2026).
+     */
+    public void cancel() {
+        if (closing) {
+            return;
+        }
+        closing = true;
+        poller.stop();
         table.setGestureSpy(null);
         table.spotlight(null);
         table.setCoach(null);
         if (matchUi != null) {
             matchUi.setEventSpy(null);
-        }
-        if (onLeave != null) {
-            onLeave.accept(completed);
         }
     }
 }

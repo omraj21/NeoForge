@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
 
 import forge.game.GameRules;
 import forge.game.GameType;
@@ -100,32 +101,36 @@ public final class QuestLowLife {
     }
 
     /**
-     * El match que hay que devolver al motor para este duelo: el mismo si no
-     * hay que bajar nada, o uno que baja la vida al arrancar. Quien lo llame
-     * le pone despues sus ganchos (el de la IA blindada incluido: es otro
-     * objeto).
+     * El match que hay que devolver al motor para este duelo, en vez del suyo:
+     * baja la vida al arrancar, si toca, y NO arranca si {@code abandoned} dice
+     * que el jugador ya se ha ido. Se pregunta ahi porque el duelo lo arranca el
+     * motor, en el hilo de interfaz, y no hay otro sitio antes de que empiece
+     * (26-12-2026). Quien lo llame le pone despues sus ganchos (el de la IA
+     * blindada incluido: es otro objeto).
      */
-    public static HostedMatch replace(final HostedMatch match, final QuestEvent event) {
-        final int drop = drop();
-        if (drop <= 0 || fixedLife(event)) {
-            return match;
-        }
-        return new Lowered(drop);
+    public static HostedMatch replace(final HostedMatch match, final QuestEvent event,
+                                      final BooleanSupplier abandoned) {
+        return new Lowered(fixedLife(event) ? 0 : drop(), abandoned);
     }
 
     /** Baja la vida de los asientos con interfaz (el jugador) antes de empezar. */
     private static final class Lowered extends HostedMatch {
         private final int drop;
+        private final BooleanSupplier abandoned;
 
-        Lowered(final int drop) {
+        Lowered(final int drop, final BooleanSupplier abandoned) {
             this.drop = drop;
+            this.abandoned = abandoned;
         }
 
         @Override
         public void startMatch(final GameRules gameRules, final Set<GameType> appliedVariants,
                                final List<RegisteredPlayer> players,
                                final Map<RegisteredPlayer, IGuiGame> guis, final MusicPlaylist playlist) {
-            if (guis != null) {
+            if (abandoned.getAsBoolean()) {
+                return;
+            }
+            if (drop > 0 && guis != null) {
                 for (final RegisteredPlayer rp : guis.keySet()) {
                     rp.setStartingLife(Math.max(1, rp.getStartingLife() - drop));
                     lastApplied = rp.getStartingLife();

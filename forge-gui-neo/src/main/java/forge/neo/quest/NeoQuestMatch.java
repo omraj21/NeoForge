@@ -89,7 +89,11 @@ public final class NeoQuestMatch {
         }
     }
 
-    /** Igual, pero contando ademas como se ha salido de la partida. */
+    /**
+     * Igual, pero contando ademas como se ha salido de la partida.
+     *
+     * @return null si no se ha jugado: el mazo no vale, o la mesa se dejo a la fuerza
+     */
     public static Outcome playFully(final QuestEvent duel, final TableBinder binder,
                                     final boolean autoPayMana, final NeoMatchUI.Mode mode) {
         // El candado, AQUI y no solo en el boton del cuartel: el motor no mira
@@ -107,26 +111,32 @@ public final class NeoQuestMatch {
         if (binder != null) {
             gui.setBinder(binder);
             gui.setTable(binder.getTable());
-            binder.setMatchUi(gui);
+        }
+
+        // Con las expansiones de la Quest marcadas, el mazo del rival convertido
+        // (y el original de vuelta al acabar). Ver QuestRivalSets.
+        final Runnable restoreRival = QuestRivalSets.apply(duel);
+        if (binder != null && binder.isAbandoned()) {
+            // Se ha ido mientras se convertia, que es lo que puede tardar. Los
+            // ganchos de abajo no se tocan: puede haber ya otro duelo con ellos.
+            restoreRival.run();
+            gui.shutdown();
+            return null;
         }
 
         final CountDownLatch over = new CountDownLatch(1);
         NeoGuiBase.setGuiGameFactory(() -> gui);
         NeoGuiBase.setOnMatchCreated(created -> {
-            // Con la vida baja marcada, otro match que la baja al arrancar; y
-            // como es otro objeto, con su IA blindada (NeoGuiBase.hostMatch se
-            // la puso al de antes).
-            final forge.gamemodes.match.HostedMatch match = QuestLowLife.replace(created, duel);
-            if (match != created) {
-                match.setStartGameHook(forge.neo.match.SafeAi.hook(match, null));
-            }
+            // Otro match, que baja la vida si esta marcada y que no arranca si el
+            // jugador ya se ha ido; y como es otro objeto, con su IA blindada
+            // (NeoGuiBase.hostMatch se la puso al de antes).
+            final forge.gamemodes.match.HostedMatch match = QuestLowLife.replace(created, duel,
+                    () -> binder != null && !binder.claimStart(gui));
+            match.setStartGameHook(forge.neo.match.SafeAi.hook(match, null));
             match.setOnMatchOver(over::countDown);
             return match;
         });
 
-        // Con las expansiones de la Quest marcadas, el mazo del rival convertido
-        // (y el original de vuelta al acabar). Ver QuestRivalSets.
-        final Runnable restoreRival = QuestRivalSets.apply(duel);
         try {
             QuestUtil.setEvent(duel);
             // canStartGame() levantaria dialogos del motor si algo falla; la
@@ -141,6 +151,13 @@ public final class NeoQuestMatch {
         } finally {
             restoreRival.run();
             NeoGuiBase.setOnMatchCreated(null);
+        }
+
+        if (binder != null && binder.isAbandoned()) {
+            // La mesa se dejo a la fuerza: el duelo no ha acabado, ni se cobra ni
+            // cuenta como perdido (26-12-2026).
+            gui.shutdown();
+            return null;
         }
 
         final NeoQuestRewards rewards = NeoQuestRewards.apply(gui.getGameView());

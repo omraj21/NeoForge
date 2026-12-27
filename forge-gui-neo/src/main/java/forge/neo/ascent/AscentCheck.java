@@ -129,6 +129,7 @@ public final class AscentCheck {
             mesasDeCuatro();
             mesasSinFichas();
             cerrarAMedias();
+            salirALaFuerza();
             temaDeTribu();
             curvaDeSalida();
             salidaSinRaras();
@@ -5173,6 +5174,35 @@ public final class AscentCheck {
             fail("a medias: antes " + antes + ", guardada " + guardada + ", borrada " + borrada
                     + ", sin rastro " + sinRastro);
         }
+    }
+
+    /**
+     * Salir de un combate a la fuerza, con el motor sin contestar (26-12-2026):
+     * lo que no ha acabado no es una derrota, y el hilo de la partida, que puede
+     * volver con la run ya perdida, no la resucita al apuntar lo suyo.
+     */
+    private static void salirALaFuerza() {
+        check(!AscentBattle.counts(false, false), "a la fuerza: una partida sin acabar no cuenta como derrota");
+        check(!AscentBattle.counts(true, true) && AscentBattle.counts(true, false),
+                "a la fuerza: la que acaba con la mesa ya dejada no cuenta, y la de siempre si");
+
+        final AscentRun run;
+        try {
+            run = AscentRun.begin(AscentRun.Mode.STANDARD, 0, 20, null);
+        } catch (final RuntimeException e) {
+            fail("a la fuerza: no se ha podido empezar la run: " + e);
+            return;
+        }
+        run.addRelic(AscentRelics.byId(AscentRelics.SHIELD));
+        run.markFighting(run.available().get(0));
+        run.discard();
+        final Map<String, String> perdida = AscentRun.snapshot();
+        run.recordLife(7);
+        AscentBattle.breakShield(run);
+        final Map<String, String> tarde = AscentRun.snapshot();
+        check(AscentRun.current() == null && !forge.neo.NeoSettings.getBool("ascent.active", false)
+                        && !perdida.containsKey("ascent.deck") && tarde.equals(perdida),
+                "a la fuerza: una run perdida no vuelve aunque su partida acabe despues");
     }
 
     /**

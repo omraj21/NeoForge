@@ -11,6 +11,7 @@ import forge.neo.ascent.AscentShop;
 import forge.neo.ascent.AscentSummary;
 import forge.neo.ascent.AscentUnlocks;
 import forge.item.PaperCard;
+import forge.neo.match.NeoGame;
 import forge.neo.match.NeoMatchUI;
 import forge.neo.match.TableBinder;
 import forge.neo.ui.AscentDeckScreen;
@@ -54,9 +55,6 @@ final class NeoAppAscent {
     NeoAppAscent(final NeoApp app) {
         this.app = app;
     }
-
-    /** Cuanto se espera a una partida de Ascenso antes de darla por colgada. */
-    private static final int TIMEOUT_SECS = 60 * 60;
 
     /**
      * Entrar al modo: a decidir con la run que haya, o a montar una.
@@ -704,34 +702,29 @@ final class NeoAppAscent {
         app.table.setPrompt(NeoText.get("app.preparingDuel"));
         // En disco ANTES de jugar: cerrar el juego a mitad cuenta como perder.
         run.markFighting(node);
-        // Pero si es el MOTOR el que se rompe (eso no lo provoca nadie), el
-        // nodo se puede repetir: el hilo de la partida puede no volver nunca,
-        // asi que se borra aqui, al salir por el aviso.
-        binder.setOnAbandoned(why -> {
-            if (why == TableBinder.Abandon.CRASH) {
-                run.clearFighting();
-            }
-        });
 
         final Thread engine = new Thread(() -> {
             AscentBattle.Outcome outcome = null;
             try {
                 outcome = AscentBattle.fight(run, node, NeoMatchUI.Mode.HUMAN,
-                        TIMEOUT_SECS, binder);
+                        NeoGame.NO_LIMIT, binder);
             } catch (final RuntimeException e) {
                 System.err.println("[neo] el duelo de Ascenso ha fallado: " + e);
                 e.printStackTrace();
             } finally {
                 final AscentBattle.Outcome got = outcome;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(binder)) {
+                        return;
+                    }
                     app.binder = null;
                     app.runAtStake = false;
                     // La partida ha vuelto con el juego abierto, como sea.
                     run.clearFighting();
                     if (got == null) {
-                        // La partida ha reventado. NO se da el nodo por
-                        // resuelto ni la run por perdida: se vuelve al mapa
-                        // tal y como estaba. Perder una run por un fallo
+                        // La partida ha reventado, o no ha acabado. NO se da el
+                        // nodo por resuelto ni la run por perdida: se vuelve al
+                        // mapa tal y como estaba. Perder una run por un fallo
                         // nuestro seria lo peor que puede pasar aqui.
                         showMap(run);
                         return;
@@ -759,6 +752,21 @@ final class NeoAppAscent {
             }
         }, "Game-neo-ascent");
         engine.setDaemon(true);
+        // Dejarla A LA FUERZA: el hilo de la partida puede no volver nunca, asi
+        // que se hace todo aqui. Si es el MOTOR el que se rompe (eso no lo
+        // provoca nadie), o no ha llegado a empezar, el nodo se puede repetir.
+        // Salir del combate cuesta la run, conteste el motor o no.
+        binder.setOnAbandoned(why -> {
+            if (why == TableBinder.Abandon.QUIT) {
+                // Despues del menu que pone quien nos llama (abandonMatch).
+                Platform.runLater(() -> gameOver(run, false));
+            } else {
+                run.clearFighting();
+            }
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                NeoApp.letGo(engine);
+            }
+        });
         engine.start();
     }
 

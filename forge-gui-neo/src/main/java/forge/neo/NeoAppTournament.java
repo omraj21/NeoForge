@@ -5,6 +5,7 @@ import forge.neo.match.NeoFormat;
 import forge.neo.match.NeoGame;
 import forge.neo.match.NeoMatchUI;
 import forge.neo.match.TableBinder;
+import forge.neo.ui.TableScreen;
 import javafx.application.Platform;
 
 /**
@@ -155,6 +156,9 @@ final class NeoAppTournament {
         final NeoFormat format = tournament.getFormat();
         app.lastFormat = format;
         app.lastOpponentDecks = java.util.List.of(rival);
+        // Mesa NUEVA, por lo mismo que en el draft (NeoAppDraft.playEventMatch).
+        app.table = new TableScreen(app.cardWidth, app.sideWidth);
+        app.table.getDetailPanel().setTextZoom(NeoSettings.getDouble(NeoSettings.TEXT_ZOOM, 1.15));
         app.showTable();
 
         final TableBinder liveBinder = new TableBinder(app.table);
@@ -163,9 +167,10 @@ final class NeoAppTournament {
         app.table.setPrompt(forge.neo.NeoText.get("app.preparing"));
 
         final Thread engine = new Thread(() -> {
+            NeoGame.Result r = null;
             boolean won = false;
             try {
-                final NeoGame.Result r = NeoGame.play(mine, 1, NeoMatchUI.Mode.HUMAN, 3600,
+                r = NeoGame.play(mine, 1, NeoMatchUI.Mode.HUMAN, NeoGame.NO_LIMIT,
                         false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
                         autoMana, format, java.util.List.of(rival), 1);
                 won = r.winner != null && r.winner.equals(
@@ -174,15 +179,37 @@ final class NeoAppTournament {
                 System.err.println("[neo] la partida del torneo ha fallado: " + e);
                 e.printStackTrace();
             } finally {
+                final NeoGame.Result played = r;
                 final boolean result = won;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(liveBinder)) {
+                        return;
+                    }
                     app.binder = null;
-                    tournament.record(result);
+                    if (played == null) {
+                        // Ha reventado: ni se apunta como derrota ni se calla.
+                        app.showGameBroke(() -> showTournamentRun(tournament));
+                        return;
+                    }
+                    // Sin acabar tampoco es una derrota.
+                    if (played.completed) {
+                        tournament.record(result);
+                    }
                     showTournamentRun(tournament);
                 });
             }
         }, "Game-neo-tournament");
         engine.setDaemon(true);
+        // Como en el draft: salir a la fuerza es perderla, y se apunta aqui, una
+        // vez; que se rompa, o que no llegue a empezar, no cuenta.
+        liveBinder.setOnAbandoned(why -> {
+            if (why == TableBinder.Abandon.QUIT) {
+                tournament.record(false);
+            }
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                NeoApp.letGo(engine);
+            }
+        });
         engine.start();
     }
 
@@ -210,6 +237,9 @@ final class NeoAppTournament {
         final NeoFormat format = tournament.getFormat();
         app.lastFormat = format;
         app.lastOpponentDecks = java.util.List.of(deckB);
+        // Mesa NUEVA, como en la tuya.
+        app.table = new TableScreen(app.cardWidth, app.sideWidth);
+        app.table.getDetailPanel().setTextZoom(NeoSettings.getDouble(NeoSettings.TEXT_ZOOM, 1.15));
         app.showTable();
 
         final TableBinder liveBinder = new TableBinder(app.table);
@@ -217,9 +247,10 @@ final class NeoAppTournament {
         app.table.setPrompt(forge.neo.NeoText.get("app.preparing"));
 
         final Thread engine = new Thread(() -> {
+            NeoGame.Result r = null;
             int winner = a;
             try {
-                final NeoGame.Result r = NeoGame.play(deckA, 1, NeoMatchUI.Mode.OBSERVE, 3600,
+                r = NeoGame.play(deckA, 1, NeoMatchUI.Mode.OBSERVE, NeoGame.NO_LIMIT,
                         false, liveBinder, null, true, format, java.util.List.of(deckA, deckB), 1);
                 final String seat0 = forge.neo.look.NeoPlayers.aiName(0);
                 winner = r.winner != null && r.winner.equals(seat0) ? a : b;
@@ -227,15 +258,32 @@ final class NeoAppTournament {
                 System.err.println("[neo] la partida observada del torneo ha fallado: " + e);
                 e.printStackTrace();
             } finally {
+                final NeoGame.Result played = r;
                 final int result = winner;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(liveBinder)) {
+                        return;
+                    }
                     app.binder = null;
-                    tournament.recordMatch(a, b, result);
+                    if (played == null) {
+                        app.showGameBroke(() -> showTournamentRun(tournament));
+                        return;
+                    }
+                    if (played.completed) {
+                        tournament.recordMatch(a, b, result);
+                    }
                     showTournamentRun(tournament);
                 });
             }
         }, "Game-neo-tournament-watch");
         engine.setDaemon(true);
+        // Dejar de mirar a la fuerza no decide nada: el emparejamiento sigue
+        // pendiente, para verlo otra vez o para resolverlo sin mirar.
+        liveBinder.setOnAbandoned(why -> {
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                NeoApp.letGo(engine);
+            }
+        });
         engine.start();
     }
 

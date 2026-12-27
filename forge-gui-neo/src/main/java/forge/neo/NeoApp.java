@@ -4037,6 +4037,14 @@ public class NeoApp extends Application implements SettingsPanel.Host {
     /** Le pide a la partida en curso que se cierre. */
     void leaveMatch(final forge.neo.match.NeoMatchUI.Exit action) {
         final TableBinder b = binder;
+        if (b != null && crashedBinder == b) {
+            // El motor de esta mesa ya se ha roto: no hay a quien pedirle que la
+            // cierre. Y si se rompio DESPUES de pedir salir, el vigilante salto con
+            // el aviso delante, no hizo nada y no vuelve a saltar: "Salir" ya no
+            // sacaba de aqui (26-12-2026).
+            abandonMatch(b, true);
+            return;
+        }
         final forge.neo.match.NeoMatchUI ui = b == null ? null : b.getMatchUi();
         if (ui != null) {
             table.setPrompt(forge.neo.NeoText.get("app.closing"));
@@ -4044,13 +4052,22 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             // en que hace falta: el jugador ya ha dicho que se quiere ir.
             // Atada a ESTA mesa: si para entonces ya se ha salido (o hay otra
             // partida), la valvula no mueve a nadie. Ver abandonMatch(b).
-            ui.setOnAbandon(() -> Platform.runLater(() -> abandonMatch(b, false)));
+            ui.setOnAbandon(() -> Platform.runLater(() -> abandonMatch(b, crashedBinder == b)));
             ui.leaveMatch(action);
         } else {
             // Sin partida detras (maqueta, o aun montandose): al menu y ya. Si
             // se estaba montando, quien la lanzo se entera (TableBinder.Abandon).
             if (b != null) {
+                if (!b.abandonBeforeStart()) {
+                    // Ha empezado en este instante, en su hilo: ya tiene interfaz,
+                    // y se sale como de cualquier partida en marcha.
+                    leaveMatch(action);
+                    return;
+                }
                 b.fireAbandoned(TableBinder.Abandon.BEFORE_START);
+                // Como en abandonMatch: esa mesa ya no es de nadie.
+                binder = null;
+                runAtStake = false;
             }
             showHome();
         }
@@ -4065,10 +4082,14 @@ public class NeoApp extends Application implements SettingsPanel.Host {
      * uno esperando una respuesta que ya no va a llegar nunca.
      */
     private void onEngineCrashed() {
-        if (table == null) {
+        // Sin partida en curso no hay a quien avisar: un Error del motor vuelve
+        // primero a quien lanzo la partida, que ya la ha cerrado, y despues mata
+        // su hilo, que es lo que llega aqui (26-12-2026).
+        if (table == null || binder == null) {
             return;
         }
         crashDialogUp = true;
+        crashedBinder = binder;
         table.setPrompt(forge.neo.NeoText.get("app.engineDead.short"));
         table.getMenuOverlay().setOnBackgroundClick(null);
         table.getMenuOverlay().show(crashDialog = new forge.neo.ui.ConfirmDialog(
@@ -4097,6 +4118,14 @@ public class NeoApp extends Application implements SettingsPanel.Host {
 
     /** El aviso de "la partida se ha roto", para saber si sigue A LA VISTA. */
     private forge.neo.ui.ConfirmDialog crashDialog;
+
+    /**
+     * La mesa en la que se ha roto el motor, o null. De ella se sale tambien por
+     * el menu de pausa (Escape quita el aviso sin pulsar su boton), y eso tampoco
+     * lo ha decidido el jugador: contado como {@code QUIT} se perdia una run por
+     * un fallo nuestro (26-12-2026).
+     */
+    private TableBinder crashedBinder;
 
     /**
      * Si el aviso de la partida rota esta de verdad delante.
@@ -4133,35 +4162,63 @@ public class NeoApp extends Application implements SettingsPanel.Host {
         }
         final forge.neo.ui.LobbyScreen sala = net.lobbyScreen;
         if (sala != null && net.online != null) {
-            // En red NO se pone la marca de abajo: la consume solo el hilo que
-            // lanza una partida LOCAL, y en red ese hilo no existe. Puesta
-            // aqui se quedaba para siempre, y se la llevaba la siguiente
-            // partida local: al acabarla, en vez de volver al menu te dejaba
-            // mirando la mesa terminada. Y una segunda salida forzada en red
-            // ya no salia.
+            // En red nadie espera aqui a que la partida vuelva, ni apunta nada:
+            // no hay a quien avisar, y se sigue en la sala.
             binder = null;
             net.backToLobby();
             return;
         }
         crashDialogUp = false;
+        crashedBinder = null;
         if (leaving == null || binder != leaving) {
             // Ya se salio de esa mesa (por aqui o porque el motor volvio).
             return;
         }
         leaving.fireAbandoned(crashed ? TableBinder.Abandon.CRASH : TableBinder.Abandon.QUIT);
-        abandonedBinder = leaving;
         binder = null;
+        runAtStake = false;
         showHome();
     }
 
     /**
-     * Marca de "esta partida se abandono a la fuerza".
+     * Si esa mesa se dejo a la fuerza. Lo mira quien lanzo la partida cuando esta
+     * vuelve, y entonces no toca nada mas: lo que hubiera que apuntar se apunto
+     * al dejarla, y el jugador ya esta en otra pantalla, o en otra partida.
      *
-     * <p>La consume el hilo que lanzo la partida: si el motor acabara
-     * despertando y volviera por su cuenta, no puede llevarse por delante la
-     * pantalla en la que ya esta el jugador.
+     * <p>Lo sabe la propia mesa. Aqui habia una marca con la ultima que se dejo, y
+     * dejar otra la borraba: la primera, al volver, movia al jugador (26-12-2026).
      */
-    volatile TableBinder abandonedBinder;
+    boolean leftBehind(final TableBinder left) {
+        return left.isAbandoned();
+    }
+
+    /**
+     * Suelta el hilo de una partida dejada a la fuerza, para que no se quede
+     * parado. Suele ser el del propio motor (la primera partida corre en el hilo
+     * que la lanza), y ese, interrumpido, da un informe de error: con "Game-" en
+     * el nombre {@code NeoGuiBase} lo tomaria por la partida de ahora y avisaria
+     * de que se ha roto. Empezar por "Game" si le hace falta (26-12-2026).
+     */
+    static void letGo(final Thread engine) {
+        engine.setName("Game left behind");
+        engine.interrupt();
+    }
+
+    /**
+     * La partida ha reventado en su hilo y ya no hay mesa donde decirlo: se
+     * vuelve a la pantalla de la que salio, y el aviso va encima. Sin el, volver
+     * de golpe parecia una derrota.
+     */
+    void showGameBroke(final Runnable back) {
+        back.run();
+        final javafx.scene.layout.StackPane layer = new javafx.scene.layout.StackPane(
+                new forge.neo.ui.ConfirmDialog(
+                        NeoText.get("app.engineDead.title"), NeoText.get("app.engineDead.text"),
+                        java.util.List.of(NeoText.get("common.accept")), 0, choice -> back.run()));
+        layer.getStyleClass().add("overlay");
+        scene.setRoot(new javafx.scene.layout.StackPane(scene.getRoot(), layer));
+        applyScale();
+    }
 
     // ---------------------------------------------------------------
     // SettingsPanel.Host
@@ -5257,6 +5314,9 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             } finally {
                 final NeoMatchUI.Exit decided = exit;
                 Platform.runLater(() -> {
+                    if (leftBehind(liveBinder)) {
+                        return;
+                    }
                     binder = null;
                     if (decided == NeoMatchUI.Exit.RESTART) {
                         startPuzzle(puzzle);
@@ -5267,6 +5327,13 @@ public class NeoApp extends Application implements SettingsPanel.Host {
             }
         }, "Game-neo-launcher");
         engine.setDaemon(true);
+        // Si el motor no va a contestar, se suelta su hilo; si no llego a
+        // empezar, vuelve solo.
+        liveBinder.setOnAbandoned(why -> {
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                letGo(engine);
+            }
+        });
         engine.start();
     }
 
@@ -5365,8 +5432,7 @@ public class NeoApp extends Application implements SettingsPanel.Host {
                     Platform.runLater(() -> {
                         // Si ya se salio por las bravas, el jugador esta en otra
                         // pantalla (puede que en otra partida): no se le mueve.
-                        if (abandonedBinder == liveBinder) {
-                            abandonedBinder = null;
+                        if (leftBehind(liveBinder)) {
                             return;
                         }
                         binder = null;

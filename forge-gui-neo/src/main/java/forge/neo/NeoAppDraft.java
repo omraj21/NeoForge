@@ -8,6 +8,7 @@ import forge.neo.match.TableBinder;
 import forge.neo.ui.DeckBuilderScreen;
 import forge.neo.ui.DraftRunScreen;
 import forge.neo.ui.DraftScreen;
+import forge.neo.ui.TableScreen;
 import forge.neo.ui.TextDialog;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -606,6 +607,11 @@ final class NeoAppDraft {
                 ? NeoFormat.SELLADO : NeoFormat.DRAFT;
         app.lastFormat = format;
         app.lastOpponentDecks = rivals;
+        // Mesa NUEVA, como en los demas modos. La de antes la puede tener todavia
+        // un motor que no llego a cerrar: con showTable() a secas, su pregunta o
+        // su aviso salian encima de esta partida (26-12-2026).
+        app.table = new TableScreen(app.cardWidth, app.sideWidth);
+        app.table.getDetailPanel().setTextZoom(NeoSettings.getDouble(NeoSettings.TEXT_ZOOM, 1.15));
         app.showTable();
 
         final TableBinder liveBinder = new TableBinder(app.table);
@@ -630,10 +636,11 @@ final class NeoAppDraft {
                         forge.neo.look.NeoPlayers::drafter);
 
         final Thread engine = new Thread(() -> {
+            NeoGame.Result r = null;
             boolean won = false;
             try {
-                final NeoGame.Result r = NeoGame.play(mine, rivals.size(), NeoMatchUI.Mode.HUMAN,
-                        3600, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
+                r = NeoGame.play(mine, rivals.size(), NeoMatchUI.Mode.HUMAN,
+                        NeoGame.NO_LIMIT, false, liveBinder, forge.neo.look.AiProfiles.orDefault(NeoSettings.get(NeoSettings.AI_PROFILE, null)),
                         autoMana, format, rivals, gamesPerMatch, seating);
                 // El ganador del PARTIDO: rendirse a mitad de un al mejor de
                 // tres no puede contar como victoria (revision del 13-10-2026).
@@ -643,10 +650,20 @@ final class NeoAppDraft {
                 System.err.println("[neo] la partida del draft ha fallado: " + e);
                 e.printStackTrace();
             } finally {
+                final NeoGame.Result played = r;
                 final boolean result = won;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(liveBinder)) {
+                        return;
+                    }
                     app.binder = null;
-                    if (counts) {
+                    if (played == null) {
+                        // Ha reventado: ni se apunta como derrota ni se calla.
+                        app.showGameBroke(() -> showDraftRun(run));
+                        return;
+                    }
+                    // Sin acabar tampoco es una derrota.
+                    if (counts && played.completed) {
                         run.record(result);
                     }
                     showDraftRun(run);
@@ -654,6 +671,17 @@ final class NeoAppDraft {
             }
         }, "Game-neo-draft");
         engine.setDaemon(true);
+        // Dejarla A LA FUERZA: el hilo de la partida puede no volver, asi que lo
+        // que toque se apunta aqui, una vez. Salir es perderla, conteste el motor
+        // o no; que se rompa, o que no llegue a empezar, no cuenta.
+        liveBinder.setOnAbandoned(why -> {
+            if (why == TableBinder.Abandon.QUIT && counts) {
+                run.record(false);
+            }
+            if (why != TableBinder.Abandon.BEFORE_START) {
+                NeoApp.letGo(engine);
+            }
+        });
         engine.start();
     }
 

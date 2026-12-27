@@ -463,15 +463,9 @@ final class NeoAppQuest {
                     if (app.noRestartFor == liveBinder) {
                         app.noRestartFor = null;
                     }
-                    if (liveBinder.isAbandoned()) {
+                    if (app.leftBehind(liveBinder)) {
                         // Ya liquidada al abandonarla, y el jugador esta en otra
                         // pantalla (puede que en otra partida): no se le mueve.
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
                         return;
                     }
                     app.binder = null;
@@ -606,13 +600,7 @@ final class NeoAppQuest {
                     if (app.noRestartFor == liveBinder) {
                         app.noRestartFor = null;
                     }
-                    if (liveBinder.isAbandoned()) {
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
+                    if (app.leftBehind(liveBinder)) {
                         return;
                     }
                     app.binder = null;
@@ -654,13 +642,7 @@ final class NeoAppQuest {
                 e.printStackTrace();
             } finally {
                 Platform.runLater(() -> {
-                    if (liveBinder.isAbandoned()) {
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
+                    if (app.leftBehind(liveBinder)) {
                         return;
                     }
                     app.binder = null;
@@ -732,13 +714,7 @@ final class NeoAppQuest {
                     // Si se salio por la salida de emergencia, el jugador ya esta en
                     // otra pantalla (puede que en otra partida): ni se le mueve ni se
                     // apunta nada — la ronda se puede volver a jugar.
-                    if (app.abandonedBinder == liveBinder || liveBinder.isAbandoned()) {
-                        if (app.abandonedBinder == liveBinder) {
-                            app.abandonedBinder = null;
-                        }
-                        if (app.binder == liveBinder) {
-                            app.binder = null;
-                        }
+                    if (app.leftBehind(liveBinder)) {
                         return;
                     }
                     app.binder = null;
@@ -1089,6 +1065,9 @@ final class NeoAppQuest {
             } finally {
                 final forge.neo.quest.NeoQuestMatch.Outcome got = outcome;
                 Platform.runLater(() -> {
+                    if (app.leftBehind(liveBinder)) {
+                        return;
+                    }
                     app.binder = null;
                     // "Reiniciar" del menu de pausa vuelve a jugar ESTE duelo.
                     // Antes se ignoraba y te devolvia al cuartel, igual que
@@ -1110,6 +1089,10 @@ final class NeoAppQuest {
             }
         }, "Game-neo-quest");
         engine.setDaemon(true);
+        // Dejada a la fuerza no se anota nada, pero al hilo que espera hay que
+        // soltarlo SIEMPRE, tambien si el duelo no llego a empezar: no lo hace
+        // nadie mas, y su finally le devuelve el mazo al rival (26-12-2026).
+        liveBinder.setOnAbandoned(why -> engine.interrupt());
         engine.start();
     }
 

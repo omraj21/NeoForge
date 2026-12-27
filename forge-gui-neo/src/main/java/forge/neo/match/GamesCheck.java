@@ -110,6 +110,7 @@ public final class GamesCheck {
             finish(games);
             return;
         }
+        leftWhilePreparing(precons.get(0), precons.get(1));
         final Random random = new Random(seed);
 
         for (int i = 0; i < games; i++) {
@@ -224,6 +225,31 @@ public final class GamesCheck {
             return null;
         });
         finish(games);
+    }
+
+    /**
+     * <b>Dejar la mesa mientras se monta la partida</b> (26-12-2026): o ha
+     * empezado, o se ha dejado antes, nunca las dos cosas. Se iba uno al menu y
+     * la partida empezaba igual, sin nadie mirandola.
+     */
+    private static void leftWhilePreparing(final Deck yours, final Deck rival) {
+        final NeoMatchUI ui = new NeoMatchUI(NeoMatchUI.Mode.AUTO_PLAY, false);
+        final TableBinder started = onFx(() -> new TableBinder(new TableScreen(110, 300)));
+        check(started.claimStart(ui) && !started.abandonBeforeStart()
+                        && !started.isAbandoned() && started.getMatchUi() == ui,
+                "una partida que ya ha empezado no se deja \"antes de empezar\"",
+                "una partida que ya ha empezado se deja como si no hubiera empezado");
+        final TableBinder left = onFx(() -> new TableBinder(new TableScreen(110, 300)));
+        check(left.abandonBeforeStart() && !left.claimStart(ui)
+                        && left.isAbandoned() && left.getMatchUi() == null,
+                "una mesa dejada antes de empezar ya no empieza",
+                "una mesa dejada antes de empezar puede empezar igual");
+        ui.shutdown();
+        final NeoGame.Result r = NeoGame.play(yours, 1, NeoMatchUI.Mode.AUTO_PLAY, 60, false,
+                left, null, true, NeoFormat.COMMANDER, List.of(rival));
+        check(!r.completed && r.turns == 0, "con la mesa dejada antes de empezar no se juega nada",
+                "la partida se juega con la mesa dejada: turno " + r.turns
+                        + (r.completed ? ", terminada" : ", cortada"));
     }
 
     private static void finish(final int games) {
