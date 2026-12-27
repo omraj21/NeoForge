@@ -2239,11 +2239,27 @@ public final class DeckEditor {
 
     /**
      * Vacia el principal y la zona de mando para volver a traer el mazo de su
-     * enlace ({@link DeckSource}). El banquillo se queda: la importacion por
-     * enlace no lo trae (solo el companero, que se vuelve a poner).
+     * enlace ({@link DeckSource}). El banquillo, solo si el enlace trae uno
+     * ({@link DeckUpdate#bringsSideboard}): lo traen desde la 1.0.55, y dejar
+     * el de antes lo sumaba en cada actualizacion (4, 8, 12...). Si no trae, el
+     * tuyo se queda (26-12-2026). Las Atracciones y los demas mazos aparte, con
+     * la misma regla, cada uno por su cuenta.
+     *
+     * @param loaded           lo que trae el enlace
+     * @param linkHasSideboard si su banquillo sustituye al de este mazo
      */
-    public void clearForUpdate() {
+    public void clearForUpdate(final Deck loaded, final boolean linkHasSideboard) {
         deck.getMain().clear();
+        // Solo donde addSideboardAnyway lo vuelve a llenar: en la Quest ahi no
+        // hay mas que el companero, y se perderia.
+        if (linkHasSideboard && hasSideboard()) {
+            deck.getOrCreate(DeckSection.Sideboard).clear();
+        }
+        for (final DeckSection s : EXTRA_SECTIONS) {
+            if (deck.has(s) && DeckUpdate.bringsExtra(loaded, s)) {
+                deck.get(s).clear();
+            }
+        }
         for (final PaperCard c : new ArrayList<>(commanders())) {
             removeCommander(c);
         }
@@ -2397,10 +2413,7 @@ public final class DeckEditor {
             if (!seen.add(normalized(card.getName()))) {
                 continue;
             }
-            if (!inCardPool(card)
-                    || (pool != null && !pool.getFilterRules().test(card))
-                    || (identity != null && !identity.test(card))
-                    || overCopies(card) || overOwned(card)) {
+            if (isForbidden(card, pool, identity) || overCopies(card) || overOwned(card)) {
                 out.add(card);
             }
         }
@@ -2422,14 +2435,28 @@ public final class DeckEditor {
                 // que el comandante y elegir luego uno de otro color dejaba el
                 // mazo sin guardar y sin nada marcado (27-09-2026).
                 final boolean badCompanion = isCompanionCard(card) && usesCompanion()
-                        && (!inCardPool(card) || (pool != null && !pool.getFilterRules().test(card))
-                                || (identity != null && !identity.test(card)));
+                        && isForbidden(card, pool, identity);
                 if (overCopies(card) || badCompanion) {
                     out.add(card);
                 }
             }
         }
         return out;
+    }
+
+    /**
+     * Esta carta no puede estar en el mazo, ni una copia: prohibida, fuera del
+     * pozo del formato o de otro color que el comandante.
+     *
+     * <p>La misma pregunta para marcarlas ({@link #illegalCards}) y para
+     * quitarlas ({@link #removeIllegal}): a la segunda le faltaba el pozo, y
+     * "Quitarlas ahora" no quitaba nada y volvia a salir (26-12-2026).
+     */
+    private boolean isForbidden(final PaperCard card, final GameFormat pool,
+                                final Predicate<PaperCard> identity) {
+        return !inCardPool(card)
+                || (pool != null && !pool.getFilterRules().test(card))
+                || (identity != null && !identity.test(card));
     }
 
     /**
@@ -2540,10 +2567,14 @@ public final class DeckEditor {
         int removed = 0;
         final DeckFormat df = deckFormat();
         final Predicate<PaperCard> id = identityFilter();
+        final GameFormat pool = format.poolFormat();
         for (final PaperCard card : illegalCards()) {
-            if (!inCardPool(card) || (id != null && !id.test(card))) {
-                // Prohibida o fuera de la identidad de color: fuera entera.
-                removed += dropCopies(card, countOf(card));
+            if (isForbidden(card, pool, id)) {
+                // No cabe ni una: fuera entera. En limitado, al pozo: borrarla
+                // de las dos zonas la perdia del draft, y con otro comandante
+                // puede volver a caber (26-12-2026).
+                removed += format.poolInSideboard()
+                        ? dropFromMain(card, countInMain(card)) : dropCopies(card, countOf(card));
                 continue;
             }
             // Los dos techos se arreglan por separado porque no se miden sobre
@@ -2578,13 +2609,19 @@ public final class DeckEditor {
      * Quita N copias de esa carta, por nombre y solo del mazo principal.
      *
      * <p>En limitado vuelven a la banda, igual que con {@link #remove}: esto
-     * saca del principal cartas de las que hay más copias de las que tienes, y
-     * esas copias <b>existen</b> - están de más en el mazo, no de más en el
-     * mundo.
+     * saca del principal cartas de las que hay más copias de las que tienes, o
+     * que no caben en el mazo, y esas copias <b>existen</b> - están de más en el
+     * mazo, no de más en el mundo.
      */
     private int dropFromMain(final PaperCard card, final int amount) {
+        final CardPool before = new CardPool();
+        before.addAll(deck.getMain());
         final int gone = drop(card, amount, new DeckSection[] {DeckSection.Main});
-        backToPool(card, gone);
+        // Cada impresion vuelve siendo ella: el pozo las cuenta por separado, y
+        // con dos artes de la misma carta volvian dos del mismo (26-12-2026).
+        for (final Map.Entry<PaperCard, Integer> e : before) {
+            backToPool(e.getKey(), e.getValue() - deck.getMain().count(e.getKey()));
+        }
         return gone;
     }
 
@@ -2593,9 +2630,9 @@ public final class DeckEditor {
      *
      * <p>Estas <b>no</b> vuelven al pozo, y es la diferencia con
      * {@link #dropFromMain}: aquí se quitan copias que se pasan del límite del
-     * formato o cartas prohibidas, o sea copias que no deberían existir.
-     * Devolverlas a la banda sería deshacer la limpieza que acaba de pedir el
-     * jugador.
+     * formato o cartas prohibidas (estas, solo donde no hay pozo), o sea copias
+     * que no deberían existir. Devolverlas a la banda sería deshacer la limpieza
+     * que acaba de pedir el jugador.
      */
     private int dropCopies(final PaperCard card, final int amount) {
         return drop(card, amount, new DeckSection[] {DeckSection.Sideboard, DeckSection.Main});
@@ -2942,6 +2979,14 @@ public final class DeckEditor {
      * @return null si se ha puesto; si no, el motivo, para ensenyarlo
      */
     public String setCompanion(final PaperCard card) {
+        return putCompanion(card, true);
+    }
+
+    /**
+     * @param always si sale una copia del principal aunque quepan todas (el gesto
+     *               de {@link #setCompanion}) o solo cuando otra mas ya no cabe
+     */
+    private String putCompanion(final PaperCard card, final boolean always) {
         if (!usesCompanion() || !isCompanionCard(card)) {
             return forge.neo.NeoText.get("deck.notCompanion",
                     forge.neo.card.CardText.nameOf(card));
@@ -2965,6 +3010,9 @@ public final class DeckEditor {
                 break;
             }
         }
+        if (!always && roomFor(card) > 0) {
+            fromMain = null;
+        }
         if (fromMain != null) {
             deck.getMain().remove(fromMain, 1);
         }
@@ -2983,6 +3031,34 @@ public final class DeckEditor {
         chosenCompanion = card;
         dirty = true;
         return null;
+    }
+
+    /**
+     * El companero que trae una lista o un enlace. Si ya esta en el banquillo se
+     * usa ESA copia: {@link #setCompanion} siempre pone otra, y en un banquillo
+     * de verdad cada actualizacion dejaba una mas (26-12-2026).
+     *
+     * <p>Y la copia del principal sale solo si con la de fuera se pasa del
+     * limite, o de las que tienes: la lista ya dice que va en cada sitio, y
+     * sacarla siempre dejaba en 59 un mazo con tres dentro y una fuera.
+     *
+     * @return null si se ha puesto; si no, el motivo, como {@link #setCompanion}
+     */
+    public String adoptCompanion(final PaperCard card) {
+        if (usesCompanion() && isCompanionCard(card) && deck.has(DeckSection.Sideboard)) {
+            final String key = normalized(card.getName());
+            for (final Map.Entry<PaperCard, Integer> e : deck.get(DeckSection.Sideboard)) {
+                if (normalized(e.getKey().getName()).equals(key)) {
+                    chosenCompanion = e.getKey();
+                    if (overCopies(card) || countOf(card) > ownedCap(card)) {
+                        dropFromMain(card, 1);
+                    }
+                    dirty = true;
+                    return null;
+                }
+            }
+        }
+        return putCompanion(card, false);
     }
 
     /** Quita el companero del mazo (vuelve al catalogo, no al principal). */
