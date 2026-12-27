@@ -285,7 +285,11 @@ public final class TournamentCheck {
         final int[] yours = t.pendingMatches().get(0);
         final int[] theirs = t.pendingMatches().get(1);
 
-        NeoGame.setOnUiForTest(TournamentCheck::leaveOnceStarted);
+        final NeoMatchUI[] table = new NeoMatchUI[1];
+        NeoGame.setOnUiForTest(ui -> {
+            table[0] = ui;
+            leaveOnceStarted(ui);
+        });
         final NeoGame.Result left;
         try {
             left = watch(t, theirs, 60);
@@ -293,13 +297,17 @@ public final class TournamentCheck {
             NeoGame.setOnUiForTest(null);
         }
         // Al irse, el motor nos suelta un poco antes de dar la partida por acabada.
-        for (int i = 0; i < 100 && !left.lastGame.isGameOver(); i++) {
+        // Por su resultado: el isGameOver() de la vista a veces no se entera.
+        for (int i = 0; i < 100 && left.lastGame.getOutcome() == null; i++) {
             pause(50);
         }
-        verdict(left.lastGame.isGameOver() && pendingAfter(t, theirs, left),
+        verdict(left.lastGame.getOutcome() != null && !table[0].isGamePaused(),
+                "  OK - si te vas a medias la partida se acaba, no se queda parada en la memoria",
+                "  FALLO - te has ido a medias y la partida sigue en la memoria (acabada: "
+                        + (left.lastGame.getOutcome() != null) + ", parada: " + table[0].isGamePaused() + ")");
+        verdict(pendingAfter(t, theirs, left),
                 "  OK - si te vas a medias no gana nadie: la pareja sigue pendiente",
-                "  FALLO - irse a medias ha resuelto la pareja (acabada: " + left.lastGame.isGameOver()
-                        + ", para el motor gana " + left.winner + ")");
+                "  FALLO - irse a medias ha resuelto la pareja (para el motor gana " + left.winner + ")");
         t.recordRandom(theirs[0], theirs[1]);
         verdict(!isPending(t, theirs),
                 "  OK - y despues se puede resolver al azar",

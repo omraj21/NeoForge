@@ -392,7 +392,15 @@ public class NeoMatchUI extends NetworkGuiGame implements OverlookedSink {
                 // En el mulligan Forge NO concede ("lblWaitingforActions", con su
                 // dialogo de error): ahi la rendicion la pone endTheGameForReal.
                 if (!QuietConcede.tryConcede(this) && !inMulligan()) {
-                    concede();
+                    if (mode == Mode.OBSERVE) {
+                        // Mirando no hay nada que conceder, y concede() la para
+                        // antes de cerrarla: a veces su hilo llegaba a esa pausa
+                        // y ahi se quedaba, con la partida entera, porque el que
+                        // viene a acabarla espera por el (26-12-2026).
+                        getGameController().nextGameDecision(NextGameDecision.QUIT);
+                    } else {
+                        concede();
+                    }
                 }
             } catch (final RuntimeException e) {
                 // No se deja pasar en silencio, pero TAMPOCO se aborta la
