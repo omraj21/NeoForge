@@ -127,6 +127,15 @@ public final class NeoMain {
             return;
         }
 
+        // Lo privado del motor y de JavaFX que se toca por reflexion: solo mira
+        // que siga ahi, sin arrancar nada. Lo primero que hay que pasar al
+        // cambiar FORGE_REF. Ver ReflectionCheck.
+        if ("reflectioncheck".equals(cmd)) {
+            banner("Reflexion: lo privado de Forge y de JavaFX que usamos");
+            forge.neo.platform.ReflectionCheck.run();
+            return;
+        }
+
         // La presencia de Discord: solo cadenas, ni tuberia ni motor ni cartas.
         // Aqui arriba con las otras tres baratas. Ver DiscordCheck.
         if ("discordcheck".equals(cmd)) {

@@ -18,7 +18,10 @@ permissions:
   contents: read
 
 env:
+  # reflectioncheck, el primero: es el mas rapido y el que hay que mirar antes
+  # que nada cuando cambia FORGE_REF.
   CHECKS: >-
+    reflectioncheck
     portablecheck backupcheck updatecheck imagecheck shortcutcheck damagecheck
     questprefscheck banlistcheck combatcheck langcheck commandercheck
     librarycheck manacheck cantplaycheck packcheck deckcheck tournamentcheck
