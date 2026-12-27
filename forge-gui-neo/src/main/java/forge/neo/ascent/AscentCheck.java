@@ -130,6 +130,13 @@ public final class AscentCheck {
             mesasSinFichas();
             cerrarAMedias();
             salirALaFuerza();
+            descansoUnaSolaVez();
+            premioSinElegir();
+            premioAMedias();
+            premioDelJefe();
+            premioElegido();
+            premioYAbandonar();
+            premioSinVuelta();
             temaDeTribu();
             curvaDeSalida();
             salidaSinRaras();
@@ -1633,7 +1640,15 @@ public final class AscentCheck {
                     + " ganar un jefe deja el mapa sin salida y la run no se puede ganar");
             return;
         }
-        ok("cableado: el router llama a advance() al volver de un nodo");
+        // Lo mismo con el premio que se queda a medias (26-12-2026).
+        for (final String cable : List.of("AscentRun$Entry", "openReward", "closeReward")) {
+            if (!pool.contains(cable)) {
+                fail("cableado: NeoAppAscent NO usa " + cable
+                        + " — cerrar el juego en la pantalla del premio lo pierde");
+                return;
+            }
+        }
+        ok("cableado: el router llama a advance() al volver de un nodo, y abre y cierra los premios");
     }
 
     /**
@@ -5203,6 +5218,311 @@ public final class AscentCheck {
         check(AscentRun.current() == null && !forge.neo.NeoSettings.getBool("ascent.active", false)
                         && !perdida.containsKey("ascent.deck") && tarde.equals(perdida),
                 "a la fuerza: una run perdida no vuelve aunque su partida acabe despues");
+    }
+
+    /**
+     * El descanso es UNA accion (26-12-2026): en Commander se quitaba una carta,
+     * se volvia atras y se curaba tambien, o se cerraba el juego y a empezar.
+     */
+    private static void descansoUnaSolaVez() {
+        final AscentRun run = demoRun(AscentRun.Mode.COMMANDER);
+        final AscentNode nodo = run == null ? null : walkTo(run, AscentNode.Kind.REST);
+        if (nodo == null) {
+            fail("descanso, una vez: no se ha llegado a ninguno");
+            return;
+        }
+        final int[] veces = {0};
+        final AscentRest rest = new AscentRest(() -> {
+            veces[0]++;
+            run.clear(nodo);
+        });
+        check(rest.canGoBack() && veces[0] == 0 && !isDone(AscentRun.enter().run, nodo),
+                "descanso, una vez: antes de quitar la primera carta se puede volver a elegir");
+        rest.use();
+        final AscentRun leida = AscentRun.enter().run;
+        check(!rest.canGoBack() && veces[0] == 1, "descanso, una vez: al quitarla ya no se vuelve a elegir");
+        check(isDone(leida, nodo) && !leida.canEnter(nodo),
+                "descanso, una vez: al volver a cargar, el nodo ya esta resuelto");
+        rest.use();
+        check(veces[0] == 1 && !rest.canGoBack(), "descanso, una vez: la segunda carta no lo gasta otra vez");
+        run.discard();
+    }
+
+    /** Si ese nodo consta como resuelto en esa run, leido de su mapa. */
+    private static boolean isDone(final AscentRun run, final AscentNode node) {
+        return run.map().node(node.getRow(), node.getCol()).isCleared();
+    }
+
+    /**
+     * Lleva la run hasta poder entrar en un nodo de esa clase, resolviendo los de
+     * antes y pasando de acto si en este no hay camino. Null si no lo encuentra.
+     */
+    private static AscentNode walkTo(final AscentRun run, final AscentNode.Kind kind) {
+        do {
+            for (final AscentNode first : run.available()) {
+                final List<AscentNode> path = pathTo(first, kind);
+                if (!path.isEmpty()) {
+                    for (final AscentNode n : path.subList(0, path.size() - 1)) {
+                        run.clear(n);
+                    }
+                    return path.get(path.size() - 1);
+                }
+            }
+        } while (run.nextAct());
+        return null;
+    }
+
+    /** El camino desde ese nodo hasta uno de esa clase, los dos incluidos. Vacio si no hay. */
+    private static List<AscentNode> pathTo(final AscentNode from, final AscentNode.Kind kind) {
+        final List<AscentNode> path = new ArrayList<>();
+        if (from.getKind() == kind) {
+            path.add(from);
+            return path;
+        }
+        for (final AscentNode n : from.getNext()) {
+            final List<AscentNode> rest = pathTo(n, kind);
+            if (!rest.isEmpty()) {
+                path.add(from);
+                path.addAll(rest);
+                return path;
+            }
+        }
+        return path;
+    }
+
+    /**
+     * Cerrar el juego con el premio en pantalla (26-12-2026): el nodo quedaba
+     * resuelto y el premio, perdido. "Volver a cargar" es aqui y en los de abajo
+     * {@link AscentRun#enter}, que es por donde entra el juego.
+     */
+    private static void premioSinElegir() {
+        for (final AscentRun.Mode mode : AscentRun.Mode.values()) {
+            for (final AscentNode.Kind kind : List.of(AscentNode.Kind.COMBAT, AscentNode.Kind.ELITE,
+                    AscentNode.Kind.TREASURE, AscentNode.Kind.BOSS)) {
+                final String donde = "premio sin elegir (" + mode + ", " + kind + "): ";
+                final AscentRun run = demoRun(mode);
+                final AscentNode nodo = run == null ? null : walkTo(run, kind);
+                if (nodo == null) {
+                    fail(donde + "no se ha llegado a ninguno");
+                    discard(run);
+                    continue;
+                }
+                run.addCredits(35);
+                final AscentRewards.Reward premio = AscentRewards.of(run, nodo);
+                final String oferta = offerOf(premio);
+                final int creditos = run.getCredits() + premio.credits;
+                boolean mismo = run.openReward(nodo, premio.credits) && rewardOnDisk();
+                boolean unaVez = true;
+                // Dos cierres seguidos: el segundo tampoco puede volver a pagar.
+                for (int i = 0; i < 2; i++) {
+                    final AscentRun.Entry vuelta = AscentRun.enter();
+                    mismo &= vuelta.pending != null && isDone(vuelta.run, nodo)
+                            && offerOf(AscentRewards.of(vuelta.run, vuelta.pending)).equals(oferta);
+                    unaVez &= vuelta.run.getCredits() == creditos;
+                }
+                check(mismo, donde + "al volver a cargar se ofrece lo mismo: " + oferta);
+                check(unaVez, donde + "los creditos se suman una sola vez");
+                run.discard();
+            }
+        }
+    }
+
+    /** Cerrarlo con el premio a medio elegir: se vuelve a como estaba todo al ganar. */
+    private static void premioAMedias() {
+        for (final AscentRun.Mode mode : AscentRun.Mode.values()) {
+            final String donde = "premio a medias (" + mode + "): ";
+            final AscentRun run = demoRun(mode);
+            final AscentNode nodo = run == null ? null : walkTo(run, AscentNode.Kind.ELITE);
+            if (nodo == null) {
+                fail(donde + "no se ha llegado a una elite");
+            } else {
+                closeHalfway(run, nodo, donde);
+            }
+            discard(run);
+        }
+    }
+
+    /**
+     * Con el jefe, ademas, no se pasa de acto (ni se da la run por ganada) hasta
+     * haber elegido: el premio es del acto que se acaba de terminar.
+     */
+    private static void premioDelJefe() {
+        final String donde = "premio del jefe: ";
+        AscentRun run = demoRun(AscentRun.Mode.STANDARD);
+        for (int acto = 1; run != null && acto <= AscentRun.ACTS; acto++) {
+            final AscentRun.Entry vuelta = closeHalfway(run, walkTo(run, AscentNode.Kind.BOSS),
+                    donde + "acto " + acto + ", ");
+            final boolean espera = vuelta.step == AscentRun.Step.CONTINUE && vuelta.run.getAct() == acto;
+            vuelta.run.closeReward();
+            final AscentRun.Entry despues = AscentRun.enter();
+            final boolean ultimo = acto == AscentRun.ACTS;
+            check(espera && despues.pending == null && despues.run.getAct() == (ultimo ? acto : acto + 1)
+                            && despues.step == (ultimo ? AscentRun.Step.RUN_COMPLETED : AscentRun.Step.NEXT_ACT),
+                    donde + "el acto " + acto + " no se da por terminado hasta elegirlo");
+            run = despues.run;
+        }
+        discard(run);
+    }
+
+    /** Al salir del premio, lo elegido se queda y no se vuelve a ofrecer. */
+    private static void premioElegido() {
+        final String donde = "premio elegido: ";
+        final AscentRun run = demoRun(AscentRun.Mode.STANDARD);
+        final AscentNode nodo = run == null ? null : walkTo(run, AscentNode.Kind.ELITE);
+        if (nodo == null) {
+            fail(donde + "no se ha llegado a una elite");
+            discard(run);
+            return;
+        }
+        final AscentRewards.Reward premio = AscentRewards.of(run, nodo);
+        run.openReward(nodo, premio.credits);
+        final boolean habiaCopia = deckFile(run, ".premio").isFile();
+        AscentRewards.take(run, premio.cards.get(0));
+        run.addRelic(premio.singleRelic());
+        final String elegido = photo(run);
+        run.closeReward();
+        check(habiaCopia && noReward(run), donde + "no queda ni un ajuste ni la copia del mazo");
+        final AscentRun.Entry vuelta = AscentRun.enter();
+        check(vuelta.pending == null && photo(vuelta.run).equals(elegido),
+                donde + "al volver a cargar no hay nada pendiente y se conserva");
+        check(!run.openReward(nodo, 10) && photo(AscentRun.enter().run).equals(elegido),
+                donde + "ese nodo no se puede volver a cobrar");
+        run.discard();
+    }
+
+    /** Un premio abierto se va con su run: la siguiente no lo hereda. */
+    private static void premioYAbandonar() {
+        final String donde = "premio y abandonar: ";
+        final AscentRun run = demoRun(AscentRun.Mode.COMMANDER);
+        final AscentNode nodo = run == null ? null : walkTo(run, AscentNode.Kind.COMBAT);
+        if (nodo == null) {
+            fail(donde + "no se ha llegado a un combate");
+            discard(run);
+            return;
+        }
+        final boolean abierto = run.openReward(nodo, 10) && deckFile(run, ".premio").isFile();
+        run.discard();
+        check(abierto && noReward(run), donde + "no queda ni un ajuste ni la copia del mazo");
+        check(!run.openReward(run.available().get(0), 10) && AscentRun.enter().run == null,
+                donde + "la run perdida no vuelve por cobrar tarde un premio");
+        final AscentRun otra = demoRun(AscentRun.Mode.COMMANDER);
+        if (otra == null) {
+            fail(donde + "no se ha podido empezar otra");
+            return;
+        }
+        final String nueva = photo(otra);
+        final AscentRun.Entry vuelta = AscentRun.enter();
+        check(vuelta.pending == null && photo(vuelta.run).equals(nueva), donde + "la siguiente empieza sin el");
+        otra.discard();
+    }
+
+    /**
+     * Cuando no se puede (o no se debe) volver a abrir, la run se queda como esta:
+     * sin la copia del mazo, y con un premio de un nodo del que ya se salio, que
+     * es lo que queda si la run se siguio con una version de antes.
+     */
+    private static void premioSinVuelta() {
+        final String donde = "premio sin vuelta: ";
+        final AscentRun run = demoRun(AscentRun.Mode.STANDARD);
+        final AscentNode nodo = run == null ? null : walkTo(run, AscentNode.Kind.COMBAT);
+        if (nodo == null) {
+            fail(donde + "no se ha llegado a un combate");
+            discard(run);
+            return;
+        }
+        final AscentRewards.Reward premio = AscentRewards.of(run, nodo);
+        final java.io.File copia = deckFile(run, ".premio");
+        run.openReward(nodo, premio.credits);
+        final Map<String, String> apuntado = AscentRun.snapshot();
+        AscentRewards.take(run, premio.cards.get(0));
+        final String cogida = photo(run);
+        final java.io.File aparte = deckFile(run, ".aparte");
+        final boolean apartada = copia.renameTo(aparte);
+        AscentRun.Entry vuelta = AscentRun.enter();
+        check(apartada && vuelta.pending == null && photo(vuelta.run).equals(cogida) && noReward(run),
+                donde + "sin la copia del mazo, lo que ya se cogio se queda");
+
+        run.clear(run.available().get(0));
+        final String seguida = photo(run);
+        apuntado.keySet().removeIf(k -> !k.startsWith("ascent.reward"));
+        apuntado.forEach(forge.neo.NeoSettings::set);
+        final boolean repuesta = aparte.renameTo(copia);
+        vuelta = AscentRun.enter();
+        check(repuesta && vuelta.pending == null && photo(vuelta.run).equals(seguida) && noReward(run),
+                donde + "un premio de un nodo de antes no deshace lo jugado despues");
+        run.discard();
+    }
+
+    /**
+     * Gana ese nodo, coge de su premio una carta, la tierra y una reliquia, y
+     * vuelve a cargar: el mazo (en memoria y en el fichero), las reliquias y los
+     * creditos tienen que estar como al ganar, y el premio, igual.
+     */
+    private static AscentRun.Entry closeHalfway(final AscentRun run, final AscentNode nodo, final String donde) {
+        final AscentRewards.Reward premio = AscentRewards.of(run, nodo);
+        final String oferta = offerOf(premio);
+        run.openReward(nodo, premio.credits);
+        final String alGanar = photo(run);
+        AscentRewards.take(run, premio.cards.get(0));
+        AscentRewards.takeLands(run, premio.lands.get(0));
+        run.addRelic(premio.relics.get(0));
+        final String cogido = photo(run);
+        final AscentRun.Entry vuelta = AscentRun.enter();
+        check(!cogido.equals(alGanar) && photo(vuelta.run).equals(alGanar),
+                donde + "al volver a cargar todo esta como al ganar");
+        check(vuelta.pending != null && offerOf(AscentRewards.of(vuelta.run, vuelta.pending)).equals(oferta),
+                donde + "y se ofrece lo mismo");
+        return vuelta;
+    }
+
+    /** Todo lo que ofrece un premio, para comparar dos. */
+    private static String offerOf(final AscentRewards.Reward reward) {
+        final List<String> out = new ArrayList<>();
+        for (final PaperCard c : reward.cards) {
+            out.add(c.getName());
+        }
+        for (final PaperCard c : reward.lands) {
+            out.add("tierra " + c.getName());
+        }
+        for (final AscentRelic r : reward.relics) {
+            out.add("reliquia " + r.getId());
+        }
+        return out + ", " + reward.credits + " creditos";
+    }
+
+    /** Lo que un premio puede cambiar de una run, con el mazo de memoria y el del fichero. */
+    private static String photo(final AscentRun run) {
+        final List<String> out = new ArrayList<>(List.of(run.toString(), run.getCut().toString(),
+                run.getRelicsGone().toString(), keys(run.available()).toString()));
+        for (final AscentRelic r : run.relics()) {
+            out.add(r.getId());
+        }
+        out.add(mainCounts(AscentDecks.load(run)).toString());
+        out.add(mainCounts(forge.deck.io.DeckSerializer.fromFile(deckFile(run, ".dck"))).toString());
+        return String.join(" / ", out);
+    }
+
+    /** El fichero del mazo de esa run, o el de al lado con otra extension. */
+    private static java.io.File deckFile(final AscentRun run, final String extension) {
+        return new java.io.File(forge.localinstance.properties.ForgeConstants.DECK_BASE_DIR,
+                "ascenso/" + run.getDeckName() + extension);
+    }
+
+    /** Que de su premio no quede rastro: ni en los ajustes, ni en su fichero, ni la copia del mazo. */
+    private static boolean noReward(final AscentRun run) {
+        return forge.neo.NeoSettings.keysWithPrefix("ascent.reward").isEmpty()
+                && !rewardOnDisk() && !deckFile(run, ".premio").exists();
+    }
+
+    /** Si consta un premio en el fichero de ajustes, que es lo que queda al cerrar el juego. */
+    private static boolean rewardOnDisk() {
+        try {
+            return forge.neo.data.SafeFiles.load(new java.io.File(forge.neo.NeoSettings.path()))
+                    .stringPropertyNames().stream().anyMatch(k -> k.startsWith("ascent.reward"));
+        } catch (final java.io.IOException e) {
+            fail("no se han podido leer los ajustes del disco: " + e);
+            return false;
+        }
     }
 
     /**

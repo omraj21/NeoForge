@@ -75,7 +75,7 @@ final class ImportBlocks {
 
     /** Los bloques que entran: "draft.Mi. liga", "season.s1"... */
     private final Set<String> in = new HashSet<>();
-    /** Con Anadir, las carpetas ("draft/Mi. liga") y el mazo de la run que no entran. */
+    /** Con Anadir, las carpetas ("draft/Mi. liga") y los ficheros de la run que no entran. */
     private final Set<String> skipped = new HashSet<>();
     /** Los drafts, sellados y torneos que ya tenia. Solo con Anadir. */
     private final Set<String> have = new HashSet<>();
@@ -116,11 +116,11 @@ final class ImportBlocks {
             }
             return;
         }
-        final String deck = runDeck();
-        if (runEnters(root, z, entries, deck)) {
+        final List<String> run = runFiles();
+        if (runEnters(root, z, entries, run)) {
             in.add(RUN);
-        } else if (deck != null) {
-            skipped.add(deck);
+        } else {
+            skipped.addAll(run);
         }
         final Set<String> blocks = new HashSet<>();
         for (final String k : mine.stringPropertyNames()) {
@@ -214,25 +214,41 @@ final class ImportBlocks {
         return name;
     }
 
-    /** El mazo de la run del zip, o {@code null}. El fichero, como lo llama el motor. */
-    private String runDeck() {
+    /**
+     * Los ficheros de la run del zip, como los llama el motor: su mazo y, si
+     * tenia un premio sin elegir, la copia de como estaba al ganarlo
+     * ({@code AscentDecks.keepCopy}).
+     */
+    private List<String> runFiles() {
+        final List<String> out = new ArrayList<>();
         final String name = theirs.getProperty("ascent.deck", "").replaceAll("[/:*?\"<>|]", "");
-        return name.isEmpty() ? null : NeoBackup.normal(NeoBackup.DATA + "decks/ascenso/" + name + ".dck");
+        if (!name.isEmpty()) {
+            for (final String extension : new String[] {".dck", ".premio"}) {
+                final String file = NeoBackup.normal(NeoBackup.DATA + "decks/ascenso/" + name + extension);
+                if (file != null) {
+                    out.add(file);
+                }
+            }
+        }
+        return out;
     }
 
-    private boolean runEnters(final File root, final ImportZip z, final Map<String, ZipEntry> entries, final String deck)
-            throws IOException {
+    private boolean runEnters(final File root, final ImportZip z, final Map<String, ZipEntry> entries,
+                              final List<String> files) throws IOException {
         // discard() deja "active=false": no tener claves no es lo mismo que no tener run.
         if (active(mine) || !active(theirs)) {
             return false;
         }
-        final File own = deck == null ? null : new File(root, deck.substring(NeoBackup.DATA.length()));
-        if (own == null || !ImportJournal.exists(own)) {
-            return true;
+        for (final String f : files) {
+            final File own = new File(root, f.substring(NeoBackup.DATA.length()));
+            final ZipEntry e = entries.get(f);
+            // Con otro mazo del mismo nombre, la run seguiria con el que no es.
+            if (ImportJournal.exists(own) && (e == null || !own.isFile()
+                    || !Arrays.equals(Files.readAllBytes(own.toPath()), z.read(e)))) {
+                return false;
+            }
         }
-        // Con otro mazo del mismo nombre, la run seguiria con el que no es.
-        final ZipEntry e = entries.get(deck);
-        return e != null && own.isFile() && Arrays.equals(Files.readAllBytes(own.toPath()), z.read(e));
+        return true;
     }
 
     private static boolean active(final Properties p) {

@@ -1,5 +1,9 @@
 package forge.neo.quest;
 
+import java.io.File;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -12,6 +16,7 @@ import forge.gamemodes.quest.QuestController;
 import forge.gamemodes.quest.QuestEventDifficulty;
 import forge.gamemodes.quest.data.QuestPreferences;
 import forge.item.PaperCard;
+import forge.localinstance.properties.ForgeConstants;
 import forge.model.FModel;
 import forge.neo.match.NeoMatchUI;
 
@@ -31,6 +36,8 @@ import forge.neo.match.NeoMatchUI;
  *       una victoria de la Quest y rivales nuevos. Perder: ni victoria ni
  *       derrota apuntadas, y rivales nuevos. Y una entrada se liquida UNA
  *       vez: despues no se cobra, pierde ni devuelve otra.</li>
+ *   <li>Cerrar el juego a media partida devuelve la entrada al volver a cargar
+ *       la Quest, una vez, se cierre donde se cierre.</li>
  *   <li>Una partida DE VERDAD a cuatro con el piloto automatico (con tope de
  *       {@code -Dneo.colosseum.matchSecs}, 90 s): se sienta y se juega.</li>
  * </ol>
@@ -45,17 +52,21 @@ public final class ColosseumCheck {
 
     private static final String NAME = "neo-check-coliseo";
 
+    /** Como se llama al renombrarla; y luego, otra Quest. */
+    private static final String OTHER = "neo-check-coliseo-2";
+
     public static void run() {
         final QuestPreferences prefs = FModel.getQuestPreferences();
         final String current = prefs.getPref(QuestPreferences.QPref.CURRENT_QUEST);
         boolean ok = false;
         try {
             ok = runAll();
-        } catch (final RuntimeException e) {
+        } catch (final IOException | RuntimeException e) {
             System.out.println("  FALLO: " + e);
             e.printStackTrace(System.out);
         } finally {
             NeoQuest.delete(NAME);
+            NeoQuest.delete(OTHER);
             prefs.setPref(QuestPreferences.QPref.CURRENT_QUEST, current);
             prefs.save();
         }
@@ -73,7 +84,7 @@ public final class ColosseumCheck {
         return good;
     }
 
-    private static boolean runAll() {
+    private static boolean runAll() throws IOException {
         boolean ok = true;
 
         // 1. Solo en Commander
@@ -228,6 +239,9 @@ public final class ColosseumCheck {
         ok &= check(!NeoColosseum.refund() && q.getAssets().getCredits() == before - fee,
                 "y despues no se puede devolver");
 
+        // 6b. Cerrar el juego con la entrada pagada
+        ok &= closedAfterPaying(starters.get(0));
+
         // 7. Borrar la Quest se lleva sus rivales guardados
         final java.io.File side = new java.io.File(forge.localinstance.properties.ForgeConstants.QUEST_SAVE_DIR,
                 NAME + ".coliseo");
@@ -247,6 +261,166 @@ public final class ColosseumCheck {
         NeoQuest.delete(NAME);
         ok &= check(!side.isFile(), "y borrar la Quest los borra");
         return ok;
+    }
+
+    /**
+     * Cerrar el juego con la entrada pagada (26-12-2026). Volver es {@link #reopen};
+     * cerrarlo entre dos guardados se imita dejando los ficheros como quedarian.
+     */
+    private static boolean closedAfterPaying(final Deck starter) throws IOException {
+        boolean ok = true;
+        final int fee = NeoColosseum.fee();
+        final File paid = side(NAME, NeoColosseum.PAID);
+        NeoQuest.delete(OTHER);
+        reopen(NAME);
+        long before = NeoQuest.credits();
+
+        // A media partida
+        ok &= check(NeoColosseum.pay() && NeoQuest.credits() == before - fee, "se paga");
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before && !paid.exists(), "cerrar a media partida: al volver, la entrada");
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before && !NeoColosseum.refund(), "y una sola vez");
+
+        // Apuntada, y sin cobrar
+        Files.write(paid.toPath(), (fee + "\n" + (before - fee) + "\n").getBytes(StandardCharsets.UTF_8));
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before && !paid.exists(), "cerrar antes de cobrarla: no se devuelve");
+
+        // Liquidada y guardada, y sin borrar lo apuntado
+        NeoColosseum.pay();
+        byte[] note = Files.readAllBytes(paid.toPath());
+        NeoColosseum.refund();
+        ok &= check(!paid.exists(), "devolverla borra lo apuntado");
+        Files.write(paid.toPath(), note);
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before && !paid.exists(), "cerrar nada mas devolverla: no se devuelve otra vez");
+        NeoColosseum.pay();
+        note = Files.readAllBytes(paid.toPath());
+        NeoColosseum.win();
+        ok &= check(!paid.exists(), "ganar borra lo apuntado");
+        Files.write(paid.toPath(), note);
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before + fee && !paid.exists(), "cerrar nada mas cobrar el premio: tampoco");
+
+        // Perder
+        before = NeoQuest.credits();
+        NeoColosseum.pay();
+        NeoColosseum.lose();
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before - fee && !paid.exists(), "cerrar despues de perder: no se devuelve");
+
+        // Renombrarla, con el juego cerrado entre medias y sin cerrarlo
+        before = NeoQuest.credits();
+        final File playing = side(NAME, ".torneo-en-juego");
+        Files.write(playing.toPath(), new byte[0]);
+        NeoColosseum.pay();
+        closeGame();
+        ok &= check(NeoQuest.rename(NAME, OTHER) == null && !paid.exists() && !playing.exists()
+                && side(OTHER, ".torneo-en-juego").isFile(), "renombrar la Quest se lleva lo que tiene a medias");
+        reopen(OTHER);
+        ok &= check(NeoQuest.credits() == before, "y al cargarla, la entrada");
+        reopen(OTHER);
+        ok &= check(NeoQuest.credits() == before, "una sola vez");
+        NeoColosseum.pay();
+        ok &= check(NeoQuest.rename(OTHER, NAME) == null && !NeoColosseum.refund()
+                && NeoQuest.credits() == before, "renombrarla con la entrada en memoria la devuelve");
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before && !paid.exists() && !side(OTHER, NeoColosseum.PAID).exists(),
+                "y tambien una sola vez");
+
+        // Cerrar MIENTRAS se guarda: la Quest no se lee, y se vuelve a la copia de Forge
+        final File dat = side(NAME, ".dat");
+        NeoColosseum.pay();
+        Files.write(dat.toPath(), new byte[0]);
+        closeGame();
+        ok &= check(NeoQuest.restoreBackup(NAME) && NeoQuest.credits() == before && paid.isFile(),
+                "cerrar mientras se cobra: la copia es de antes, y recuperarla no liquida nada");
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before && !paid.exists(), "al cargarla no se devuelve");
+        NeoColosseum.pay();
+        NeoQuest.save();
+        Files.write(dat.toPath(), new byte[0]);
+        closeGame();
+        ok &= check(NeoQuest.restoreBackup(NAME) && NeoQuest.credits() == before - fee,
+                "cerrar en un guardado posterior: la copia es de despues de pagar");
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before && !paid.exists(), "al cargarla se devuelve");
+
+        // El orden: lo apuntado va antes que el cobro, y se borra despues de guardar
+        ok &= check(failsToSave(NeoColosseum::pay) && paid.isFile(), "si no se puede guardar el cobro, ya esta apuntada");
+        reopen(NAME);
+        ok &= check(NeoQuest.credits() == before, "y no se ha cobrado");
+        for (final Runnable settle : List.<Runnable>of(NeoColosseum::refund, NeoColosseum::win)) {
+            NeoColosseum.pay();
+            ok &= check(failsToSave(settle) && paid.isFile(), "si no se puede guardar lo que se da, sigue apuntada");
+            reopen(NAME);
+            ok &= check(NeoQuest.credits() == before, "y se devuelve al volver");
+        }
+
+        // Con otra Quest puesta
+        NeoColosseum.pay();
+        NeoQuest.start(OTHER, NeoQuest.Modalidad.COMMANDER, NeoQuest.Dificultad.NORMAL, starter);
+        final long theirs = NeoQuest.credits();
+        NeoColosseum.refund();
+        ok &= check(NeoQuest.credits() == theirs, "la entrada de una Quest no se le da a otra");
+        NeoQuest.load(NAME);
+        ok &= check(NeoQuest.credits() == before && !paid.exists(), "la que la pago la recupera al cargarla");
+
+        // Crearla otra vez y borrarla no dejan nada a medias a la siguiente del mismo nombre
+        reopen(OTHER);
+        for (final boolean create : new boolean[] {true, false}) {
+            FModel.getQuest().getAssets().addCredits(fee);
+            Files.write(side(OTHER, ".torneo-en-juego").toPath(), new byte[0]);
+            final boolean entered = NeoColosseum.pay();
+            if (create) {
+                NeoQuest.start(OTHER, NeoQuest.Modalidad.COMMANDER, NeoQuest.Dificultad.NORMAL, starter);
+            } else {
+                NeoQuest.delete(OTHER);
+            }
+            ok &= check(entered && !NeoColosseum.refund() && !side(OTHER, NeoColosseum.PAID).exists()
+                    && !side(OTHER, ".torneo-en-juego").exists(),
+                    (create ? "crear una Quest con ese nombre" : "borrarla") + " no deja nada a medias");
+        }
+        reopen(NAME);
+        // Ganar y perder se han llevado los rivales: los de las pruebas que siguen.
+        NeoColosseum.lineup();
+        return ok;
+    }
+
+    private static File side(final String quest, final String suffix) {
+        return new File(ForgeConstants.QUEST_SAVE_DIR, quest + suffix);
+    }
+
+    /** Lo que se pierde al cerrar el juego: todo lo que no esta en disco. */
+    private static void closeGame() {
+        NeoColosseum.forgetInMemoryForTest();
+        FModel.getQuest().load(null);
+    }
+
+    /** Cierra el juego y vuelve a esa Quest. */
+    private static void reopen(final String quest) {
+        closeGame();
+        if (!NeoQuest.load(quest)) {
+            throw new IllegalStateException("no se carga " + quest);
+        }
+    }
+
+    /** Hace eso sin que la Quest se pueda guardar: en el sitio de su .dat hay una carpeta. */
+    private static boolean failsToSave(final Runnable action) throws IOException {
+        final File dat = side(NAME, ".dat");
+        final byte[] good = Files.readAllBytes(dat.toPath());
+        Files.delete(dat.toPath());
+        Files.createDirectory(dat.toPath());
+        try {
+            action.run();
+            return false;
+        } catch (final RuntimeException e) {
+            return true;
+        } finally {
+            Files.delete(dat.toPath());
+            Files.write(dat.toPath(), good);
+        }
     }
 
     private static List<String> names(final List<PaperCard> cards) {

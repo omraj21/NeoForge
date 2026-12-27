@@ -257,6 +257,7 @@ public final class NeoQuest {
         NeoQuestJumpstart.deleteSaved(name);
         QuestUpgradeLevels.deleteSaved(name);
         QuestPurchases.deleteSaved(name);
+        deleteUnfinished(name);
         final boolean limited = pool != null && !pool.isAll();
         final forge.game.GameFormat format = limited ? formatOf(pool) : null;
         Deck deck = startingDeck;
@@ -446,6 +447,10 @@ public final class NeoQuest {
         // Fuera del try: que falle guardar no es que la aventura este rota.
         if (fixed && repair) {
             save();
+        }
+        // Y la entrada del Coliseo, si el juego se cerro a media partida.
+        if (repair) {
+            NeoColosseum.settleInterrupted();
         }
         // Ya, con lo que hay: si esperase al primer guardado, ese seria el del
         // primer sobre que abras y sus cartas contarian como de antes.
@@ -708,8 +713,7 @@ public final class NeoQuest {
         QuestUpgradeLevels.deleteSaved(name);
         QuestPurchases.deleteSaved(name);
         QuestRivalSets.deleteSaved(name);
-        // La marca de "partida del torneo en juego" (NeoQuestCup.startPlaying).
-        new File(ForgeConstants.QUEST_SAVE_DIR, name + ".torneo-en-juego").delete();
+        deleteUnfinished(name);
         final String current = FModel.getQuestPreferences()
                 .getPref(QuestPreferences.QPref.CURRENT_QUEST);
         if (current != null && current.equals(name + ".dat")) {
@@ -717,8 +721,15 @@ public final class NeoQuest {
         }
     }
 
+    /** Lo que esa Quest tenga a medias: el Coliseo pagado y la partida del torneo en juego. */
+    private static void deleteUnfinished(final String name) {
+        NeoColosseum.forgetPaid(name);
+        // La marca de NeoQuestCup.startPlaying.
+        new File(ForgeConstants.QUEST_SAVE_DIR, name + ".torneo-en-juego").delete();
+    }
+
     /** Lo que se le cuelga al nombre de una Quest, aparte de su .dat y su .dat.bak. */
-    private static final String[] SIDE_FILES = {".coliseo", ".sobre", ".neo-adquiridas", ".neo-vida-baja", ".torneo", ".vitrina", ".jumpstart", ".neo-mejoras", ".neo-compras", QuestRivalSets.SUFFIX, QuestClassicRivals.SUFFIX, QuestCovers.SUFFIX};
+    private static final String[] SIDE_FILES = {".coliseo", NeoColosseum.PAID, ".sobre", ".neo-adquiridas", ".neo-vida-baja", ".torneo", ".torneo-en-juego", ".vitrina", ".jumpstart", ".neo-mejoras", ".neo-compras", QuestRivalSets.SUFFIX, QuestClassicRivals.SUFFIX, QuestCovers.SUFFIX};
 
     /** Lo que no puede llevar un nombre de fichero en Windows (y una Quest es un fichero). */
     private static final java.util.regex.Pattern BAD_NAME = java.util.regex.Pattern.compile("[\\\\/:*?\"<>|]");
@@ -781,6 +792,10 @@ public final class NeoQuest {
         if (name.equals(oldName)) {
             return null;
         }
+        // Una entrada del Coliseo que siga en memoria llevaria el nombre viejo, y se
+        // devolveria dos veces: se liquida ya. Se renombra desde la lista, donde no
+        // hay ninguna partida en marcha.
+        NeoColosseum.refund();
         final forge.gamemodes.quest.data.QuestData data = peek(oldName);
         if (data == null) {
             return "questPick.rename.failed";

@@ -4,6 +4,7 @@ import forge.deck.Deck;
 import forge.game.card.CardView;
 import forge.neo.NeoText;
 import forge.neo.ascent.AscentDecks;
+import forge.neo.ascent.AscentRest;
 import forge.neo.ascent.AscentRun;
 import forge.neo.card.CardNode;
 import javafx.geometry.Insets;
@@ -46,14 +47,17 @@ public class AscentRestScreen extends StackPane {
     }
 
     private final AscentRun run;
+    private final AscentRest rest;
     private final Actions actions;
     private final double cardWidth;
     /** Refresca el contador de reliquias de los botones de consulta. */
     private Runnable quickLook;
     private final VBox body = new VBox(18);
 
-    public AscentRestScreen(final AscentRun run, final double cardWidth, final Actions actions) {
+    public AscentRestScreen(final AscentRun run, final AscentRest rest, final double cardWidth,
+                            final Actions actions) {
         this.run = run;
+        this.rest = rest;
         this.actions = actions;
         this.cardWidth = cardWidth;
         getStyleClass().add("ascent-map-root");
@@ -165,6 +169,9 @@ public class AscentRestScreen extends StackPane {
                     if (e.getButton() != javafx.scene.input.MouseButton.PRIMARY) {
                         return;
                     }
+                    // Antes que la carta: si el juego se cierra en medio, el
+                    // descanso ya esta gastado (AscentRest).
+                    rest.use();
                     deck.getMain().remove(card);
                     AscentDecks.save(deck);
                     // Y no se te vuelve a ofrecer (ver AscentRun.noteCut).
@@ -190,7 +197,16 @@ public class AscentRestScreen extends StackPane {
 
         final Button back = new Button(NeoText.get("common.back"));
         back.getStyleClass().add("ascent-button");
-        back.setOnAction(e -> showChoice());
+        // ⚠️ Volver a elegir solo ANTES de quitar una, como en la tienda: con
+        // una ya fuera, curarse seria la segunda accion. La segunda carta de
+        // Commander sigue siendo opcional, asi que de ahi se sale al mapa.
+        back.setOnAction(e -> {
+            if (rest.canGoBack()) {
+                showChoice();
+            } else {
+                actions.done();
+            }
+        });
 
         body.getChildren().addAll(title, scroll, back);
         VBox.setVgrow(scroll, javafx.scene.layout.Priority.ALWAYS);
