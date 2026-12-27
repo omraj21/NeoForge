@@ -3860,7 +3860,7 @@ public final class DeckEditor {
         if (!format.canRename() || fromLink == null || fromLink.isBlank()) {
             return false;
         }
-        final String name = freeName(fromLink);
+        final String name = freeName(DeckNames.clean(fromLink));
         if (name.equals(deck.getName())) {
             return false;
         }

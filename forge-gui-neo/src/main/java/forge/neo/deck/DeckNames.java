@@ -28,6 +28,37 @@ public final class DeckNames {
     private DeckNames() {
     }
 
+    /**
+     * Un nombre que viene de fuera (una web, una lista, otro jugador), hecho
+     * seguro como fichero en cualquier sistema. El motor no quita la barra
+     * invertida, que en Windows separa carpetas: un mazo llamado "..\..\x" se
+     * guardaba fuera de la suya (26-12-2026).
+     *
+     * <p>Los signos que el motor SI quita del fichero se quedan en el nombre,
+     * como hasta ahora. Por eso al final se mira el fichero que sale: "C:ON" es
+     * CON.dck, reservado en Windows, y "???" se queda en nada.
+     */
+    public static String clean(final String name) {
+        String clean = (name == null ? "" : name).replaceAll("[\\\\/]", " ")
+                .replaceAll("[\\x00-\\x1f\\x7f]", "").replaceAll("^[. ]+", "");
+        // Cien letras; y 240 bytes, porque Linux y Android cuentan bytes (una
+        // letra china son tres) y dejan 255 con el " (2)" y el ".dck".
+        clean = clean.substring(0, Math.min(clean.length(), 100));
+        while (!clean.isEmpty() && (Character.isHighSurrogate(clean.charAt(clean.length() - 1)) // medio emoji
+                || clean.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 240)) {
+            clean = clean.substring(0, clean.length() - 1);
+        }
+        clean = clean.replaceAll("[. ]+$", "");
+
+        // Con un "_" delante porque, de un nombre sin nada, el motor da la fecha.
+        final String file = new Deck("_" + clean).getBestFileName().substring(1);
+        if (file.matches("[. ]*")) {
+            return "Deck";
+        }
+        return file.split("\\.", 2)[0].trim().matches("(?i)(con|prn|aux|nul|(com|lpt)[1-9])")
+                ? "_" + clean : clean;
+    }
+
     /** Si dos nombres de mazo acaban en el mismo fichero (Windows no distingue mayusculas). */
     public static boolean sameFile(final String a, final String b) {
         return new Deck(a).getBestFileName().equalsIgnoreCase(new Deck(b).getBestFileName());
